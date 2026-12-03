@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhiteBoard</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<canvas id="board"></canvas>
+<textarea id="editor" spellcheck="false" autocomplete="off"></textarea>
+
+<div id="empty" class="empty hidden">
+  <div class="empty-title">Tu tablero está vacío</div>
+  <div>Elegí una herramienta de la izquierda, o presioná <kbd>N</kbd> para crear una nota adhesiva</div>
+</div>
+
+<div class="topbar">
+<!-- Panel superior izquierdo: nombre del tablero y menú -->
+<div class="panel topleft">
+  <button class="icon-btn" id="home-btn" title="Mis tableros">
+    <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
+  </button>
+  <svg class="logo" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="7" fill="#4262FF"/><rect x="6" y="7" width="11" height="11" fill="#FFE066"/><circle cx="22" cy="21" r="5" fill="#fff"/><path d="M15 19l4 1.5" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>
+  <input id="title" value="Sin título" spellcheck="false" title="Nombre del tablero">
+  <button class="icon-btn" id="menu-btn" title="Menú">
+    <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+  </button>
+  <span id="save-status" class="save-status"></span>
+</div>
+
+<!-- Barra de estilo -->
+<div class="panel stylebar" id="stylebar">
+  <button class="icon-btn" data-cmd="undo" id="undo-btn" title="Deshacer (Ctrl+Z)">
+    <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+  </button>
+  <button class="icon-btn" data-cmd="redo" id="redo-btn" title="Rehacer (Ctrl+Shift+Z)">
+    <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+  </button>
+  <span class="sep"></span>
+  <span class="grp g-fill">
+    <span class="lbl">Relleno</span>
+    <button class="swatch fill" data-color="fill" title="Color de relleno"><span></span></button>
+  </span>
+  <span class="grp g-stroke">
+    <span class="lbl" id="stroke-lbl">Borde</span>
+    <button class="swatch stroke" data-color="stroke" title="Color de borde o línea"><span></span></button>
+    <svg class="width-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18" stroke-width="1"/><path d="M3 12h18" stroke-width="2.5"/><path d="M3 18.5h18" stroke-width="4.5"/></svg>
+    <input type="number" id="width" min="0" max="30" title="Grosor (px)">
+  </span>
+  <span class="grp g-text">
+    <span class="lbl">Texto</span>
+    <button class="swatch text" data-color="text_color" title="Color del texto"><span>A</span></button>
+    <input type="number" id="fontsize" min="6" max="300" title="Tamaño del texto">
+    <button class="icon-btn" id="bold" title="Negrita"><b>B</b></button>
+  </span>
+  <span class="grp g-line">
+    <span class="lbl">Flecha</span>
+    <button class="icon-btn" id="line-curved" data-line="curved" title="Flecha curva">
+      <svg viewBox="0 0 24 24"><path d="M4 19C4 9 20 15 20 5"/></svg>
+    </button>
+    <button class="icon-btn" id="line-straight" data-line="straight" title="Flecha recta">
+      <svg viewBox="0 0 24 24"><path d="M4 19L20 5"/></svg>
+    </button>
+    <button class="icon-btn" id="line-elbow" data-line="elbow" title="Flecha en ángulo">
+      <svg viewBox="0 0 24 24"><path d="M4 19h8V5h8"/></svg>
+    </button>
+    <select id="arrow" title="Puntas de la flecha">
+      <option value="end">→ Una punta</option>
+      <option value="both">↔ Dos puntas</option>
+      <option value="none">— Sin punta</option>
+    </select>
+  </span>
+  <span class="sep"></span>
+  <button class="icon-btn" data-cmd="front" title="Traer al frente (Ctrl+])">
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="12" height="12" rx="1.5"/><rect x="9" y="9" width="12" height="12" rx="1.5" fill="#9FB0FF"/></svg>
+  </button>
+  <button class="icon-btn" data-cmd="back" title="Enviar al fondo (Ctrl+[)">
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="12" height="12" rx="1.5" fill="#9FB0FF"/><rect x="9" y="9" width="12" height="12" rx="1.5" fill="#fff"/></svg>
+  </button>
+  <button class="icon-btn" data-cmd="duplicate" title="Duplicar (Ctrl+D)">
+    <svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
+  </button>
+  <button class="icon-btn" data-cmd="delete" title="Eliminar (Supr)">
+    <svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3"/></svg>
+  </button>
+</div>
+</div>
+
+<!-- Personas conectadas y compartir -->
+<div class="panel collab" id="collab">
+  <div id="peers" class="peers"></div>
+  <button class="share-btn" id="share-btn" title="Invitar personas a este tablero">
+    <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M18 8v6M15 11h6"/></svg>
+    Compartir
+  </button>
+  <button class="me-btn" id="me-btn" title="Tu cuenta"></button>
+</div>
+
+<div id="user-menu" class="menu hidden">
+  <div class="menu-head" id="user-menu-name"></div>
+  <hr>
+  <button data-shell="home">Mis tableros</button>
+  <button data-shell="signout">Cerrar sesión</button>
+</div>
+
+<div id="file-menu" class="menu hidden">
+  <button data-cmd="new">Nuevo tablero</button>
+  <button data-cmd="open">Reemplazar con un archivo…<kbd>Ctrl+O</kbd></button>
+  <button data-cmd="save">Descargar copia (.wboard)<kbd>Ctrl+S</kbd></button>
+  <button data-cmd="saveas">Descargar copia como…<kbd>Ctrl+Shift+S</kbd></button>
+  <hr>
+  <button data-cmd="image">Insertar imagen…</button>
+  <button data-cmd="export">Exportar como PNG<kbd>Ctrl+E</kbd></button>
+  <hr>
+  <button data-cmd="help">Atajos de teclado<kbd>?</kbd></button>
+</div>
+
+<!-- Herramientas -->
+<div class="panel toolbar" id="toolbar">
+  <button class="tool" data-tool="select" title="Seleccionar (V)">
+    <svg viewBox="0 0 24 24"><path d="M6 3l12 11h-6.5l3.5 7-2.5 1-3.5-7L6 19z" fill="currentColor"/></svg>
+  </button>
+  <button class="tool" data-tool="hand" title="Mover el lienzo (H)">
+    <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3L9 6M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg>
+  </button>
+  <span class="hsep"></span>
+  <button class="tool" data-tool="sticky" title="Nota adhesiva (N)">
+    <svg viewBox="0 0 24 24"><path d="M4 4h16v11l-5 5H4z" fill="#FFE066" stroke="#C9A800"/><path d="M20 15h-5v5" stroke="#C9A800"/></svg>
+  </button>
+  <button class="tool" data-tool="text" title="Texto (T)">
+    <svg viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16M9 20h6"/></svg>
+  </button>
+  <span class="hsep"></span>
+  <button class="tool" data-tool="rect" title="Rectángulo (R)">
+    <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12"/></svg>
+  </button>
+  <button class="tool" data-tool="rounded" title="Rectángulo redondeado (U)">
+    <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="4"/></svg>
+  </button>
+  <button class="tool" data-tool="ellipse" title="Elipse (O)">
+    <svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="6.5"/></svg>
+  </button>
+  <button class="tool" data-tool="diamond" title="Rombo (D)">
+    <svg viewBox="0 0 24 24"><path d="M12 3l9 9-9 9-9-9z"/></svg>
+  </button>
+  <button class="tool" data-tool="triangle" title="Triángulo (Y)">
+    <svg viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/></svg>
+  </button>
+  <span class="hsep"></span>
+  <button class="tool" data-tool="connector" title="Conector / flecha (L)">
+    <svg viewBox="0 0 24 24"><path d="M5 19L19 5M19 5h-7M19 5v7"/></svg>
+  </button>
+  <button class="tool" data-tool="pen" title="Lápiz (P)">
+    <svg viewBox="0 0 24 24"><path d="M3 17c3-9 6 6 9-2s4-7 9-3"/></svg>
+  </button>
+  <span class="hsep"></span>
+  <button class="tool" data-cmd="icons" id="icons-btn" title="Íconos (I)">
+    <svg viewBox="0 0 24 24"><path d="M12 3l3.5 6h-7z"/><rect x="3.5" y="13" width="7" height="7" rx="1.5"/><circle cx="17" cy="16.5" r="3.5"/><path d="M4 6.5h6"/></svg>
+  </button>
+  <button class="tool" data-cmd="image" title="Insertar imagen">
+    <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="16" cy="9.5" r="1.5"/><path d="M3 17l5-5 4 4 3-3 6 6"/></svg>
+  </button>
+</div>
+
+<!-- Zoom -->
+<div class="panel zoombar">
+  <button class="icon-btn" data-cmd="zoomout" title="Alejar (Ctrl -)">−</button>
+  <button class="zoom-label" id="zoom-label" data-cmd="zoom100" title="Volver a 100% (Ctrl+0)">100%</button>
+  <button class="icon-btn" data-cmd="zoomin" title="Acercar (Ctrl +)">+</button>
+  <span class="sep"></span>
+  <button class="icon-btn" data-cmd="fit" title="Ajustar al contenido (Ctrl+1)">
+    <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+  </button>
+</div>
+<div class="hint" id="hint"></div>
+
+<div id="icon-panel" class="panel icon-panel hidden">
+  <div class="ip-head">
+    <strong>Íconos</strong>
+    <button class="icon-btn" data-cmd="icons" title="Cerrar (I)">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <input id="icon-search" type="search" placeholder="Buscar: pod, llm, auth, cache…" spellcheck="false" autocomplete="off">
+  <div id="icon-list" class="ip-list"></div>
+  <div class="ip-foot">Clic para insertar en el centro · o arrastralo al lienzo</div>
+</div>
+
+<div id="arrow-pop" class="panel arrow-pop hidden">
+  <button class="icon-btn" data-line="curved" title="Curva">
+    <svg viewBox="0 0 24 24"><path d="M4 19C4 9 20 15 20 5"/></svg>
+  </button>
+  <button class="icon-btn" data-line="straight" title="Recta">
+    <svg viewBox="0 0 24 24"><path d="M4 19L20 5"/></svg>
+  </button>
+  <button class="icon-btn" data-line="elbow" title="En ángulo">
+    <svg viewBox="0 0 24 24"><path d="M4 19h8V5h8"/></svg>
+  </button>
+  <span class="sep"></span>
+  <button class="icon-btn" data-arrow="end" title="Una punta">
+    <svg viewBox="0 0 24 24"><path d="M4 12h15M14 7l5 5-5 5"/></svg>
+  </button>
+  <button class="icon-btn" data-arrow="both" title="Dos puntas">
+    <svg viewBox="0 0 24 24"><path d="M5 12h14M10 7l-5 5 5 5M14 7l5 5-5 5"/></svg>
+  </button>
+  <button class="icon-btn" data-arrow="none" title="Sin punta">
+    <svg viewBox="0 0 24 24"><path d="M4 12h16"/></svg>
+  </button>
+  <button class="icon-btn" data-dash title="Línea punteada">
+    <svg viewBox="0 0 24 24"><path d="M3 12h4M10 12h4M17 12h4"/></svg>
+  </button>
+  <span class="sep"></span>
+  <button class="icon-btn" data-width="-1" title="Más fina">
+    <svg viewBox="0 0 24 24"><path d="M5 12h14" style="stroke-width:1.2"/></svg>
+  </button>
+  <span id="pop-width" class="pop-width" title="Grosor">2</span>
+  <button class="icon-btn" data-width="1" title="Más gruesa">
+    <svg viewBox="0 0 24 24"><path d="M5 12h14" style="stroke-width:4.5"/></svg>
+  </button>
+  <button class="swatch stroke" data-color="stroke" title="Color de la flecha"><span></span></button>
+  <span class="sep"></span>
+  <button class="icon-btn" data-cmd="delete" title="Eliminar flecha">
+    <svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3"/></svg>
+  </button>
+</div>
+
+<div id="palette" class="popover hidden"></div>
+<div id="ctxmenu" class="menu hidden"></div>
+<div id="toast" class="toast"></div>
+
+<dialog id="help">
+  <h2>Atajos de teclado</h2>
+  <div class="help-grid">
+    <section>
+      <h3>Herramientas</h3>
+      <p><kbd>V</kbd> Seleccionar · <kbd>H</kbd> Mano</p>
+      <p><kbd>N</kbd> Nota · <kbd>T</kbd> Texto</p>
+      <p><kbd>R</kbd> Rectángulo · <kbd>U</kbd> Redondeado</p>
+      <p><kbd>O</kbd> Elipse · <kbd>D</kbd> Rombo · <kbd>Y</kbd> Triángulo</p>
+      <p><kbd>L</kbd> Conector · <kbd>P</kbd> Lápiz · <kbd>I</kbd> Íconos</p>
+    </section>
+    <section>
+      <h3>Lienzo</h3>
+      <p><kbd>Espacio</kbd> + arrastrar, o botón central: mover el lienzo</p>
+      <p>Rueda: desplazar · <kbd>Ctrl</kbd> + rueda o pellizco: zoom</p>
+      <p><kbd>Ctrl+0</kbd> 100% · <kbd>Ctrl+1</kbd> ajustar al contenido</p>
+    </section>
+    <section>
+      <h3>Edición</h3>
+      <p>Doble clic o <kbd>Enter</kbd>: escribir · <kbd>Esc</kbd>: terminar</p>
+      <p><kbd>Supr</kbd> eliminar · <kbd>Ctrl+D</kbd> duplicar</p>
+      <p><kbd>Ctrl+C</kbd> / <kbd>Ctrl+X</kbd> / <kbd>Ctrl+V</kbd> copiar, cortar, pegar</p>
+      <p><kbd>Ctrl+Z</kbd> deshacer · <kbd>Ctrl+Shift+Z</kbd> rehacer</p>
+      <p>Flechas: mover 1 px (<kbd>Shift</kbd> 10 px)</p>
+      <p><kbd>Ctrl+]</kbd> / <kbd>Ctrl+[</kbd> al frente / al fondo</p>
+    </section>
+    <section>
+      <h3>Consejos</h3>
+      <p><kbd>Shift</kbd> al dibujar: proporciones iguales</p>
+      <p><kbd>Shift</kbd> al redimensionar: mantener proporción</p>
+      <p>Pasá el mouse sobre una figura y arrastrá desde un punto azul para sacar una flecha; soltala sobre otra figura para engancharla</p>
+      <p>Arrastrá los extremos de una flecha para reconectarla</p>
+      <p>Pegá o arrastrá imágenes directamente sobre el lienzo</p>
+      <p>El tablero se guarda solo, y quienes tengan acceso ven los cambios en vivo</p>
+    </section>
+  </div>
+  <form method="dialog"><button class="primary">Entendido</button></form>
+</dialog>
+
+
+<!-- Pantallas de la sesión (tapan el editor) -->
+<div id="loading" class="screen loading">Cargando…</div>
+
+<div id="auth-screen" class="screen auth-screen hidden">
+  <div class="auth-card">
+    <div class="brand"><svg class="logo" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="7" fill="#4262FF"/><rect x="6" y="7" width="11" height="11" fill="#FFE066"/><circle cx="22" cy="21" r="5" fill="#fff"/><path d="M15 19l4 1.5" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>WhiteBoard</span></div>
+    <h1 id="auth-title">Ingresá a tu cuenta</h1>
+    <form id="auth-form" novalidate>
+      <label class="field f-name hidden">Nombre<input name="name" autocomplete="name" placeholder="Cómo te ven los demás"></label>
+      <label class="field">Email<input name="email" type="email" required autocomplete="email" placeholder="vos@ejemplo.com"></label>
+      <label class="field">Contraseña<input name="password" type="password" required minlength="6" autocomplete="current-password" placeholder="Al menos 6 caracteres"></label>
+      <div id="auth-msg" class="form-msg"></div>
+      <button class="primary wide" id="auth-submit">Ingresar</button>
+    </form>
+    <p class="auth-switch"><span id="auth-switch-text">¿No tenés cuenta?</span> <a href="#" id="auth-switch">Registrate</a></p>
+    <p class="mode-note hidden" id="mode-note"><b>Modo local.</b> Las cuentas y los tableros se guardan solo en este navegador. Para usarlo entre varias computadoras, conectá Supabase (ver README).</p>
+  </div>
+</div>
+
+<div id="home-screen" class="screen home-screen hidden">
+  <header class="home-head">
+    <div class="brand"><svg class="logo" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="7" fill="#4262FF"/><rect x="6" y="7" width="11" height="11" fill="#FFE066"/><circle cx="22" cy="21" r="5" fill="#fff"/><path d="M15 19l4 1.5" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg><span>WhiteBoard</span></div>
+    <span class="mode-chip hidden" id="home-mode" title="Las cuentas y los tableros se guardan solo en este navegador">Modo local</span>
+    <span class="spacer"></span>
+    <div class="home-user" id="home-user"></div>
+    <button class="ghost" id="signout-btn">Cerrar sesión</button>
+  </header>
+  <main class="home-main">
+    <div class="home-title-row">
+      <h1>Mis tableros</h1>
+      <button class="primary" id="new-board-btn">+ Nuevo tablero</button>
+    </div>
+    <div id="board-grid" class="board-grid"></div>
+    <section id="shared-section" class="hidden">
+      <h2>Compartidos conmigo</h2>
+      <div id="shared-grid" class="board-grid"></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="share-dialog" class="share-dialog">
+  <h2>Compartir «<span id="share-name"></span>»</h2>
+  <p class="muted" id="share-note"></p>
+  <form id="share-form" class="share-row">
+    <input type="email" id="share-email" placeholder="email de la persona" required autocomplete="off">
+    <button class="primary">Invitar</button>
+  </form>
+  <div id="share-msg" class="form-msg"></div>
+  <ul id="share-list" class="share-list"></ul>
+  <p class="muted hidden" id="share-local">En modo local, la otra persona tiene que crear su cuenta en este mismo navegador (por ejemplo, en otra pestaña).</p>
+  <div class="share-foot">
+    <button id="copy-link" type="button">Copiar link</button>
+    <form method="dialog"><button class="primary">Listo</button></form>
+  </div>
+</dialog>
+
+<input type="file" id="file-input" accept=".wboard,.json,application/json" hidden>
+<input type="file" id="image-input" accept="image/*" multiple hidden>
+
+<script src="js/util.js"></script>
+<script src="js/icons.js"></script>
+<script src="js/model.js"></script>
+<script src="js/render.js"></script>
+<script src="js/app.js"></script>
+<script src="js/config.js"></script>
+<script src="js/backend.js"></script>
+<script src="js/shell.js"></script>
+</body>
+</html>

@@ -1,0 +1,402 @@
+'use strict';
+/* Sesión: login y registro, lista de tableros, compartir y conexión en tiempo real.
+ * Rutas: #/login · #/ (mis tableros) · #/b/<id> (un tablero). */
+(() => {
+  const $ = s => document.querySelector(s);
+  const app = window.WB;
+  const SCREENS = ['#loading', '#auth-screen', '#home-screen'];
+
+  let backend = null;
+  let user = null;
+  let current = null;          // tablero abierto
+  let room = null;             // canal en tiempo real del tablero abierto
+  let authMode = 'login';
+  let routing = Promise.resolve();
+  const sid = uid();           // identifica esta pestaña
+
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const initials = name => String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+  const avatar = (u, cls = '') =>
+    `<span class="avatar ${cls}" style="background:${colorFor(u.id || u.email)}" title="${esc(u.name || u.email)}${u.email ? ` · ${esc(u.email)}` : ''}">${esc(initials(u.name || u.email))}</span>`;
+
+  const EDITOR_UI = ['#board', '.topbar', '#collab', '#toolbar', '.zoombar', '#hint', '#empty', '#icon-panel', '#arrow-pop'];
+  function show(screen) {
+    for (const s of SCREENS) $(s).classList.toggle('hidden', s !== screen);
+    // Con una pantalla encima, el editor no recibe foco ni lo leen los lectores de pantalla.
+    for (const s of EDITOR_UI) $(s).inert = !!screen;
+  }
+
+  function timeAgo(iso) {
+    const s = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (s < 60) return 'recién';
+    if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+    if (s < 86400) return `hace ${Math.floor(s / 3600)} h`;
+    if (s < 86400 * 7) return `hace ${Math.floor(s / 86400)} d`;
+    return new Date(iso).toLocaleDateString();
+  }
+
+  /* ------------------------------------------------------------------ rutas */
+  function route() {
+    // Encadenadas: abrir un tablero mientras se cierra otro no se mezcla.
+    routing = routing.then(doRoute).catch(err => { console.error(err); app.toast(err.message); });
+    return routing;
+  }
+
+  async function doRoute() {
+    if (!user) {
+      await leaveBoard();
+      showAuth();
+      return;
+    }
+    const m = location.hash.match(/^#\/b\/([\w-]+)/);
+    if (m) await enterBoard(m[1]);
+    else {
+      if (location.hash !== '#/') history.replaceState(null, '', '#/');
+      await leaveBoard();
+      await showHome();
+    }
+  }
+
+  const go = hash => { if (location.hash === hash) route(); else location.hash = hash; };
+  window.addEventListener('hashchange', route);
+
+  /* ------------------------------------------------------------------ login */
+  function setAuthMode(mode) {
+    authMode = mode;
+    const reg = mode === 'register';
+    $('#auth-title').textContent = reg ? 'Creá tu cuenta' : 'Ingresá a tu cuenta';
+    $('#auth-submit').textContent = reg ? 'Registrarme' : 'Ingresar';
+    $('#auth-switch-text').textContent = reg ? '¿Ya tenés cuenta?' : '¿No tenés cuenta?';
+    $('#auth-switch').textContent = reg ? 'Ingresá' : 'Registrate';
+    $('.f-name').classList.toggle('hidden', !reg);
+    $('#auth-form').password.autocomplete = reg ? 'new-password' : 'current-password';
+    authMessage('');
+  }
+
+  function authMessage(text, kind = 'error') {
+    const el = $('#auth-msg');
+    el.textContent = text;
+    el.className = `form-msg ${kind}`;
+  }
+
+  function showAuth() {
+    show('#auth-screen');
+    document.title = 'Ingresar — WhiteBoard';
+    $('#mode-note').classList.toggle('hidden', backend.mode !== 'local');
+    setTimeout(() => $('#auth-form').email.focus(), 0);
+  }
+
+  $('#auth-switch').addEventListener('click', e => {
+    e.preventDefault();
+    setAuthMode(authMode === 'login' ? 'register' : 'login');
+  });
+
+  $('#auth-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = e.target;
+    const btn = $('#auth-submit');
+    btn.disabled = true;
+    authMessage('');
+    try {
+      const cred = { email: f.email.value, password: f.password.value, name: f.name.value };
+      if (authMode === 'register') {
+        const r = await backend.signUp(cred);
+        if (r.needsConfirm) {
+          setAuthMode('login');
+          authMessage(`Te enviamos un email a ${normEmail(cred.email)}. Confirmá la cuenta desde ahí y después ingresá.`, 'ok');
+          return;
+        }
+        user = r.user;
+      } else {
+        user = await backend.signIn(cred);
+      }
+      f.password.value = '';
+      route();
+    } catch (err) {
+      authMessage(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  async function signOut() {
+    await leaveBoard();
+    await backend.signOut();
+    user = null;
+    history.replaceState(null, '', '#/');
+    route();
+  }
+
+  /* ------------------------------------------------------------------ mis tableros */
+  async function showHome() {
+    show('#home-screen');
+    document.title = 'Mis tableros — WhiteBoard';
+    $('#home-user').innerHTML = `${avatar(user)}<span><b>${esc(user.name)}</b><small>${esc(user.email)}</small></span>`;
+    $('#home-mode').classList.toggle('hidden', backend.mode !== 'local');
+    $('#board-grid').innerHTML = '<div class="grid-empty">Cargando…</div>';
+    $('#shared-grid').innerHTML = '';
+    let boards;
+    try {
+      boards = await backend.listBoards();
+      if (!boards.length && await importLegacyBoard()) boards = await backend.listBoards();
+    } catch (err) {
+      $('#board-grid').innerHTML = `<div class="grid-empty">No se pudieron cargar los tableros: ${esc(err.message)}</div>`;
+      return;
+    }
+    const mine = boards.filter(b => b.role === 'owner');
+    const shared = boards.filter(b => b.role !== 'owner');
+    $('#board-grid').innerHTML = `<button class="board-card new-card" id="new-card"><span>+</span>Nuevo tablero</button>`
+      + mine.map(cardHtml).join('');
+    $('#shared-section').classList.toggle('hidden', !shared.length);
+    $('#shared-grid').innerHTML = shared.map(cardHtml).join('');
+  }
+
+  function cardHtml(b) {
+    const owner = b.role === 'owner';
+    return `<div class="board-card" data-id="${esc(b.id)}" tabindex="0">
+      <div class="card-thumb" style="--c:${colorFor(b.id)}"><span>${esc(initials(b.title))}</span></div>
+      <div class="card-body">
+        <div class="card-title">${esc(b.title || 'Sin título')}</div>
+        <div class="card-meta">${owner ? '' : `de ${esc(b.owner_email || 'otra persona')} · `}${timeAgo(b.updated_at)}</div>
+      </div>
+      <div class="card-actions">
+        ${owner ? `<button class="icon-btn" data-act="rename" title="Cambiar nombre"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg></button>
+        <button class="icon-btn" data-act="share" title="Compartir"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M18 8v6M15 11h6"/></svg></button>
+        <button class="icon-btn" data-act="delete" title="Eliminar"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3"/></svg></button>`
+        : `<button class="icon-btn" data-act="leave" title="Salir de este tablero"><svg viewBox="0 0 24 24"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></svg></button>`}
+      </div>
+    </div>`;
+  }
+
+  async function createAndOpen() {
+    try {
+      const b = await backend.createBoard('Sin título', { items: [] });
+      go(`#/b/${b.id}`);
+    } catch (err) {
+      app.toast(`No se pudo crear el tablero: ${err.message}`);
+    }
+  }
+
+  // El tablero que se guardaba en este navegador antes de que existieran las cuentas.
+  async function importLegacyBoard() {
+    if (localStorage.getItem('wb:legacy-imported')) return false;
+    const old = await app.legacyBoard();
+    localStorage.setItem('wb:legacy-imported', '1');
+    if (!old || !Array.isArray(old.items) || !old.items.length) return false;
+    const { view, ...data } = old;
+    await backend.createBoard(old.title || 'Tablero importado', data);
+    app.toast('Importamos el tablero que tenías guardado en este navegador');
+    return true;
+  }
+
+  $('#home-screen').addEventListener('click', async e => {
+    if (e.target.closest('#new-card, #new-board-btn')) { createAndOpen(); return; }
+    if (e.target.closest('#signout-btn')) { signOut(); return; }
+    const card = e.target.closest('.board-card[data-id]');
+    if (!card) return;
+    const id = card.dataset.id;
+    const act = e.target.closest('[data-act]');
+    if (!act) { go(`#/b/${id}`); return; }
+    const title = card.querySelector('.card-title').textContent;
+    try {
+      if (act.dataset.act === 'rename') {
+        const t = prompt('Nombre del tablero', title);
+        if (t == null || !t.trim()) return;
+        await backend.saveBoard(id, { title: t.trim() });
+      } else if (act.dataset.act === 'delete') {
+        if (!confirm(`¿Eliminar «${title}»? Se borra para todas las personas con acceso y no se puede deshacer.`)) return;
+        await backend.deleteBoard(id);
+      } else if (act.dataset.act === 'leave') {
+        if (!confirm(`¿Salir de «${title}»? Vas a dejar de verlo hasta que te vuelvan a invitar.`)) return;
+        await backend.removeMember(id, user.email);
+      } else if (act.dataset.act === 'share') {
+        openShare({ id, title, role: 'owner' });
+        return;
+      }
+      showHome();
+    } catch (err) {
+      app.toast(err.message);
+    }
+  });
+  $('#home-screen').addEventListener('keydown', e => {
+    const card = e.target.closest('.board-card[data-id]');
+    if (card && e.key === 'Enter' && e.target === card) go(`#/b/${card.dataset.id}`);
+  });
+
+  /* ------------------------------------------------------------------ tablero */
+  async function enterBoard(id) {
+    if (current && current.id === id) { show(null); return; }
+    await leaveBoard();
+    show('#loading');
+    const b = await backend.getBoard(id).catch(err => { app.toast(err.message); return null; });
+    if (!b) {
+      app.toast('El tablero no existe o no tenés acceso.');
+      history.replaceState(null, '', '#/');
+      await showHome();
+      return;
+    }
+    current = b;
+    show(null);
+    app.openBoard(b.id, { ...(b.data || {}), title: b.title }, {
+      persist: data => backend.saveBoard(b.id, { title: data.title, data }),
+      sendOps: op => room && room.sendOps(op),
+      sendCursor: pt => room && room.sendCursor(pt ? { ...pt, sid, id: user.id, name: user.name } : { sid, gone: true }),
+      fetchAssets: async () => {
+        const fresh = await backend.getBoard(b.id).catch(() => null);
+        if (fresh && fresh.data) app.mergeAssets(fresh.data.assets);
+      },
+      newBoard: createAndOpen,
+    });
+    renderPeers([]);
+    const me = { sid, id: user.id, name: user.name, email: user.email };
+    room = backend.joinRoom(b.id, me, {
+      onOps: op => app.applyRemote(op),
+      onCursor: p => app.setCursor(p.sid, p.gone ? null : { x: p.x, y: p.y, name: p.name, color: colorFor(p.id) }),
+      onPresence: list => renderPeers(list),
+      onStatus: () => app.toast('Sin conexión en tiempo real: tus cambios se guardan, pero no vas a ver a los demás en vivo.'),
+    });
+  }
+
+  async function leaveBoard() {
+    if (!current) return;
+    current = null;
+    if (room) { room.leave(); room = null; }
+    $('#share-dialog').open && $('#share-dialog').close();
+    await app.closeBoard();
+  }
+
+  function renderPeers(list) {
+    const seen = new Set([user.id]);
+    const others = [];
+    for (const p of list) {
+      if (!p || seen.has(p.id)) continue;
+      seen.add(p.id);
+      others.push(p);
+    }
+    const shown = others.slice(0, 4);
+    $('#peers').innerHTML = shown.map(p => avatar(p)).join('')
+      + (others.length > shown.length ? `<span class="avatar more">+${others.length - shown.length}</span>` : '');
+    $('#peers').title = others.length ? `En este tablero: ${others.map(p => p.name).join(', ')}` : '';
+    $('#me-btn').innerHTML = avatar(user, 'me');
+  }
+
+  // La barra superior deja lugar al panel de colaboración (su ancho cambia con las personas conectadas).
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty('--collab-w', `${$('#collab').offsetWidth}px`);
+  }).observe($('#collab'));
+
+  $('#home-btn').addEventListener('click', () => go('#/'));
+  $('#share-btn').addEventListener('click', () => current && openShare(current));
+  $('#me-btn').addEventListener('click', e => {
+    e.stopPropagation();
+    const m = $('#user-menu');
+    $('#user-menu-name').innerHTML = `<b>${esc(user.name)}</b><small>${esc(user.email)}</small>`;
+    m.classList.toggle('hidden');
+    const r = e.currentTarget.getBoundingClientRect();
+    m.style.top = `${r.bottom + 6}px`;
+    m.style.right = `${innerWidth - r.right}px`;
+  });
+  document.addEventListener('click', e => { if (!e.target.closest('#user-menu')) $('#user-menu').classList.add('hidden'); });
+  $('#user-menu').addEventListener('click', e => {
+    const b = e.target.closest('[data-shell]');
+    if (!b) return;
+    $('#user-menu').classList.add('hidden');
+    if (b.dataset.shell === 'home') go('#/');
+    if (b.dataset.shell === 'signout') signOut();
+  });
+
+  /* ------------------------------------------------------------------ compartir */
+  let shareBoard = null;
+
+  async function openShare(b) {
+    shareBoard = b;
+    const owner = b.role === 'owner' || b.owner_id === user.id;
+    $('#share-name').textContent = b.title || 'Sin título';
+    $('#share-form').classList.toggle('hidden', !owner);
+    $('#share-note').textContent = owner
+      ? 'Quienes agregues pueden ver y editar este tablero en tiempo real. Si todavía no tienen cuenta, lo van a ver al registrarse con ese email.'
+      : 'Solo quien creó el tablero puede invitar o quitar personas.';
+    $('#share-msg').textContent = '';
+    $('#share-local').classList.toggle('hidden', backend.mode !== 'local');
+    $('#share-dialog').showModal();
+    if (owner) $('#share-email').focus();
+    await refreshMembers();
+  }
+
+  async function refreshMembers() {
+    const b = shareBoard;
+    const owner = b.role === 'owner' || b.owner_id === user.id;
+    const list = $('#share-list');
+    list.innerHTML = '<li class="muted">Cargando…</li>';
+    try {
+      const members = await backend.listMembers(b.id);
+      const ownerEmail = owner ? user.email : (b.owner_email || '');
+      list.innerHTML = `<li>${avatar({ id: ownerEmail, name: ownerEmail })}<span>${esc(ownerEmail || 'Dueño')}${owner ? ' (vos)' : ''}</span><em>Dueño</em></li>`
+        + members.map(m => `<li>${avatar({ id: m.email, name: m.email })}<span>${esc(m.email)}${m.email === user.email ? ' (vos)' : ''}</span>
+            ${owner ? `<button class="link-btn" data-remove="${esc(m.email)}">Quitar</button>` : '<em>Puede editar</em>'}</li>`).join('');
+    } catch (err) {
+      list.innerHTML = `<li class="muted">${esc(err.message)}</li>`;
+    }
+  }
+
+  $('#share-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const email = $('#share-email').value;
+    const msg = $('#share-msg');
+    msg.className = 'form-msg';
+    try {
+      await backend.addMember(shareBoard.id, email);
+      $('#share-email').value = '';
+      msg.className = 'form-msg ok';
+      msg.textContent = `Listo: ${normEmail(email)} ya puede abrir el tablero.`;
+      refreshMembers();
+    } catch (err) {
+      msg.className = 'form-msg error';
+      msg.textContent = err.message;
+    }
+  });
+
+  $('#share-list').addEventListener('click', async e => {
+    const b = e.target.closest('[data-remove]');
+    if (!b) return;
+    try {
+      await backend.removeMember(shareBoard.id, b.dataset.remove);
+      refreshMembers();
+    } catch (err) {
+      app.toast(err.message);
+    }
+  });
+
+  $('#copy-link').addEventListener('click', async () => {
+    const url = `${location.origin}${location.pathname}#/b/${shareBoard.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      $('#share-msg').className = 'form-msg ok';
+      $('#share-msg').textContent = 'Link copiado. Solo lo pueden abrir las personas invitadas.';
+    } catch (err) {
+      prompt('Copiá este link:', url);
+    }
+  });
+
+  /* ------------------------------------------------------------------ inicio */
+  async function start() {
+    show('#loading');
+    try {
+      backend = await createBackend();
+      user = await backend.init();
+    } catch (err) {
+      console.error(err);
+      $('#loading').textContent = `No se pudo iniciar: ${err.message}`;
+      return;
+    }
+    backend.onAuthChange(u => {
+      if ((u && u.id) === (user && user.id)) return;
+      user = u;
+      route();
+    });
+    setAuthMode('login');
+    route();
+  }
+
+  start();
+})();
