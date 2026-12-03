@@ -6,4 +6,5 @@
 window.WB_CONFIG = {
   supabaseUrl: '',
   supabaseAnonKey: '',
+  realtimeUrl: '',   // opcional: canal en vivo en Cloudflare (ver realtime/)
 };

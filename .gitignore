@@ -4,3 +4,4 @@ __pycache__/
 *.tmp
 .vercel/
 node_modules/
+.wrangler/

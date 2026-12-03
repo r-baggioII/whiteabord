@@ -1,0 +1,20 @@
+// Canal en vivo de WhiteBoard en Cloudflare. Ver el README para publicarlo.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "whiteboard-realtime",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "BoardRoom" }]
+  },
+  // El plan gratis de Cloudflare solo admite Durable Objects con SQLite.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BoardRoom"] }],
+  "vars": {
+    // Los mismos dos valores que usa la página. La clave publishable es pública
+    // por diseño: lo que protege los datos son las políticas de supabase/schema.sql.
+    "SUPABASE_URL": "https://amyxgkjosjzsqevnnzne.supabase.co",
+    "SUPABASE_ANON_KEY": "sb_publishable_29dedpaSIqxlkQe6CU5Q2Q_gxkYLD1n"
+  }
+}

@@ -34,6 +34,22 @@ Pizarra infinita inspirada en Miro. Hay dos versiones con las mismas funciones y
 
 Para probar con Supabase en tu computadora, completá a mano `supabaseUrl` y `supabaseAnonKey` en `web/js/config.js`, corré `./serve.sh` y agregá `http://localhost:8765` en *Authentication → URL Configuration → Redirect URLs*.
 
+### Canal en vivo en Cloudflare (opcional, recomendado para varias personas)
+
+Lo que se ve en vivo (cursores, arrastres y cambios) pasa por defecto por Supabase Realtime. El plan gratis de Supabase permite 2 millones de mensajes por mes y 100 por segundo, y cuenta cada mensaje una vez por cada persona que lo recibe: con varias personas editando juntas se agota rápido. La carpeta [`realtime/`](realtime/) tiene un servidor chico para Cloudflare (Worker + Durable Object) que hace lo mismo y en el plan gratis permite unos 2 millones de mensajes por **día**, contando solo los que entran. Los tableros, las cuentas y los permisos siguen en Supabase: Cloudflare solo reenvía los mensajes, y antes de dejar entrar a alguien le pregunta a Supabase si tiene acceso al tablero.
+
+1. **Publicar el servidor** (una sola vez, desde una terminal):
+   ```bash
+   cd realtime
+   npm install
+   npx wrangler login     # abre el navegador para autorizar tu cuenta de Cloudflare
+   npx wrangler deploy
+   ```
+   La primera vez, Cloudflare te pide elegir un subdominio `workers.dev`. Al terminar muestra la dirección del servidor, por ejemplo `https://whiteboard-realtime.tu-subdominio.workers.dev`. Si cambiás de proyecto de Supabase, actualizá `SUPABASE_URL` y `SUPABASE_ANON_KEY` en [`realtime/wrangler.jsonc`](realtime/wrangler.jsonc) y volvé a correr `npx wrangler deploy`.
+2. **Conectar la página.** En Vercel, agregá la variable `REALTIME_URL` con esa dirección y hacé *Redeploy*. En el log del build tiene que aparecer `config.js: canal en vivo en https://…`. Sin la variable, la app vuelve a usar Supabase Realtime.
+
+Para probarlo en tu computadora: `cd realtime && npx wrangler dev` levanta el servidor en `http://localhost:8787`; poné esa dirección en `realtimeUrl` de `web/js/config.js`.
+
 **Límites de este prototipo**
 
 - Si dos personas escriben en la misma figura al mismo tiempo, queda el texto de la última que termina.
@@ -44,7 +60,7 @@ Para probar con Supabase en tu computadora, completá a mano `supabaseUrl` y `su
 | Archivo | Contenido |
 |---|---|
 | `web/js/shell.js` | Login, lista de tableros, compartir, conexión en tiempo real |
-| `web/js/backend.js` | Cuentas, tableros y tiempo real: Supabase o modo local |
+| `web/js/backend.js` | Cuentas, tableros y tiempo real: Supabase (con Cloudflare opcional) o modo local |
 | `web/js/config.js` | Datos de Supabase (vacío = modo local) |
 | `web/js/util.js` | Constantes, colores, geometría |
 | `web/js/icons.js` | Biblioteca de íconos por categoría (trazos SVG) |
@@ -53,6 +69,7 @@ Para probar con Supabase en tu computadora, completá a mano `supabaseUrl` y `su
 | `web/js/app.js` | Editor: interacción, historial, sincronización de cambios, portapapeles |
 | `supabase/schema.sql` | Tablas, permisos y tiempo real para Supabase |
 | `vercel.json`, `scripts/build-config.mjs` | Configuración del deploy en Vercel |
+| `realtime/` | Canal en vivo en Cloudflare (opcional): Worker + Durable Object |
 
 ## Versión de escritorio
 

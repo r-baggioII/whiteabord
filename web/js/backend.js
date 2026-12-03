@@ -53,6 +53,7 @@ class SupabaseBackend {
   constructor(cfg) {
     this.mode = 'supabase';
     this.sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+    this.realtimeUrl = String(cfg.realtimeUrl || '').replace(/\/+$/, '').replace(/^http/, 'ws');
     this.user = null;
   }
 
@@ -158,8 +159,16 @@ class SupabaseBackend {
     this._check(error);
   }
 
-  /* Canal privado «board:<id>»: solo entran quienes tienen acceso al tablero (ver supabase/schema.sql). */
+  /* Con realtimeUrl configurado, lo en vivo pasa por Cloudflare (ver realtime/).
+   * Si no, por un canal privado de Supabase «board:<id>»: solo entran quienes
+   * tienen acceso al tablero (ver supabase/schema.sql). */
   joinRoom(id, me, h) {
+    if (this.realtimeUrl) {
+      return joinCloudflareRoom(`${this.realtimeUrl}/board/${id}`, me, h, async () => {
+        const { data } = await this.sb.auth.getSession();
+        return data.session ? data.session.access_token : '';
+      });
+    }
     const ch = this.sb.channel(`board:${id}`, {
       config: { private: true, broadcast: { self: false }, presence: { key: me.sid } },
     });
@@ -176,6 +185,67 @@ class SupabaseBackend {
       leave: () => this.sb.removeChannel(ch),
     };
   }
+}
+
+/* ====================================================================== Cloudflare */
+/* Canal en vivo por WebSocket con el servidor de realtime/. Se reconecta solo
+ * (con la sesión vigente de Supabase) y avisa una vez si se corta. */
+function joinCloudflareRoom(url, me, h, getToken) {
+  let ws = null, closed = false, retries = 0, retryTimer = null, pingTimer = null, warned = false, ready = false;
+
+  const warn = () => {
+    if (!warned && h.onStatus) h.onStatus('error');
+    warned = true;
+  };
+
+  async function connect() {
+    if (closed) return;
+    const token = await getToken().catch(() => '');
+    if (closed) return;
+    ready = false;
+    ws = new WebSocket(url);
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', token, me }));
+    ws.onmessage = ({ data }) => {
+      if (data === 'pong') return;
+      let m;
+      try { m = JSON.parse(data); } catch (e) { return; }
+      if (m.t === 'ready') { ready = true; retries = 0; warned = false; }
+      else if (m.t === 'presence') h.onPresence(m.list);
+      else if (m.t === 'ops') h.onOps(m.p);
+      else if (m.t === 'cursor') h.onCursor(m.p);
+    };
+    // Si la conexión falla al abrirse, algunos navegadores solo avisan con «error»
+    // y otros con «error» y «close»: se reintenta una sola vez por conexión.
+    const sock = ws;
+    let done = false;
+    const lost = code => {
+      if (done || sock !== ws) return;
+      done = true;
+      ready = false;
+      if (closed) return;
+      h.onPresence([]);
+      if (code === 4403) { warn(); return; }   // sin acceso: no tiene sentido reintentar
+      if (retries >= 1) warn();
+      const delay = Math.min(30000, 1000 * 2 ** retries++) * (0.75 + Math.random() / 2);
+      retryTimer = setTimeout(connect, delay);
+    };
+    ws.onclose = e => lost(e.code);
+    ws.onerror = () => lost(0);
+  }
+
+  const send = (t, p) => { if (ready && ws.readyState === 1) ws.send(JSON.stringify({ t, p })); };
+  pingTimer = setInterval(() => { if (ws && ws.readyState === 1) ws.send('ping'); }, 25000);
+  connect();
+  return {
+    sendOps: p => send('ops', p),
+    sendCursor: p => send('cursor', p),
+    leave: () => {
+      closed = true;
+      clearTimeout(retryTimer);
+      clearInterval(pingTimer);
+      if (ws) ws.close(1000, 'bye');
+    },
+  };
 }
 
 /* ====================================================================== Modo local */
