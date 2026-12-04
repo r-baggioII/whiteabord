@@ -43,7 +43,7 @@
   }
 
   async function doRoute() {
-    if (!user) {
+    if (!user || backend.recovering) {
       await leaveBoard();
       showAuth();
       return;
@@ -61,17 +61,76 @@
   window.addEventListener('hashchange', route);
 
   /* ------------------------------------------------------------------ login */
+  /* Modos: login · register · forgot (pedir el link por email) · reset (elegir
+   * una contraseña nueva, al volver desde ese link). */
+  const AUTH_MODES = {
+    login: {
+      title: 'Ingresá a tu cuenta', submit: 'Ingresar', switchText: '¿No tenés cuenta?', switchLink: 'Registrate',
+      switchTo: 'register', fields: ['email', 'password'], forgot: true,
+    },
+    register: {
+      title: 'Creá tu cuenta', submit: 'Registrarme', switchText: '¿Ya tenés cuenta?', switchLink: 'Ingresá',
+      switchTo: 'login', fields: ['name', 'email', 'password'], newPassword: true,
+    },
+    forgot: {
+      title: 'Recuperá tu contraseña', submit: 'Enviarme el link', switchText: '¿Te acordaste?', switchLink: 'Ingresá',
+      switchTo: 'login', fields: ['email'],
+      desc: 'Escribí el email de tu cuenta y te mandamos un link para elegir una contraseña nueva.',
+    },
+    reset: {
+      title: 'Elegí una contraseña nueva', submit: 'Guardar contraseña', fields: ['password'], newPassword: true,
+      passwordLabel: 'Contraseña nueva', switchTo: 'login', switchText: '', switchLink: 'Volver al login',
+    },
+  };
+
   function setAuthMode(mode) {
     authMode = mode;
-    const reg = mode === 'register';
-    $('#auth-title').textContent = reg ? 'Creá tu cuenta' : 'Ingresá a tu cuenta';
-    $('#auth-submit').textContent = reg ? 'Registrarme' : 'Ingresar';
-    $('#auth-switch-text').textContent = reg ? '¿Ya tenés cuenta?' : '¿No tenés cuenta?';
-    $('#auth-switch').textContent = reg ? 'Ingresá' : 'Registrate';
-    $('.f-name').classList.toggle('hidden', !reg);
-    $('#auth-form').password.autocomplete = reg ? 'new-password' : 'current-password';
+    const m = AUTH_MODES[mode];
+    const f = $('#auth-form');
+    $('#auth-title').textContent = m.title;
+    $('#auth-submit').textContent = m.submit;
+    $('#auth-switch-text').textContent = m.switchText;
+    $('#auth-switch').textContent = m.switchLink;
+    $('#auth-desc').textContent = m.desc || '';
+    $('#auth-desc').classList.toggle('hidden', !m.desc);
+    for (const name of ['name', 'email', 'password']) $(`.f-${name}`).classList.toggle('hidden', !m.fields.includes(name));
+    $('#auth-forgot').classList.toggle('hidden', !m.forgot);
+    $('#auth-password-label').textContent = m.passwordLabel || 'Contraseña';
+    f.password.autocomplete = m.newPassword ? 'new-password' : 'current-password';
+    f.password.value = '';
+    setPasswordVisible(false);
     authMessage('');
   }
+
+  function focusFirstField() {
+    const f = $('#auth-form');
+    f[authMode === 'login' && f.email.value ? 'password' : AUTH_MODES[authMode].fields[0]].focus();
+  }
+
+  /* Botón del ojo: muestra u oculta lo que se está escribiendo en la contraseña. */
+  function setPasswordVisible(visible) {
+    const btn = $('#pw-toggle');
+    const label = visible ? 'Ocultar contraseña' : 'Mostrar contraseña';
+    $('#auth-form').password.type = visible ? 'text' : 'password';
+    btn.setAttribute('aria-pressed', String(visible));
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
+  }
+
+  $('#pw-toggle').addEventListener('mousedown', e => e.preventDefault()); // no le saca el foco al campo
+  $('#pw-toggle').addEventListener('click', () => {
+    const input = $('#auth-form').password;
+    const pos = [input.selectionStart, input.selectionEnd];
+    setPasswordVisible(input.type === 'password');
+    input.focus();
+    try { input.setSelectionRange(...pos); } catch (e) { /* algunos navegadores no lo permiten */ }
+  });
+
+  $('#auth-forgot').addEventListener('click', e => {
+    e.preventDefault();
+    setAuthMode('forgot');
+    focusFirstField();
+  });
 
   function authMessage(text, kind = 'error') {
     const el = $('#auth-msg');
@@ -80,15 +139,26 @@
   }
 
   function showAuth() {
+    if (backend.recovering && authMode !== 'reset') setAuthMode('reset');
+    if (!backend.recovering && authMode === 'reset') setAuthMode('login');
     show('#auth-screen');
-    document.title = 'Ingresar — WhiteBoard';
+    document.title = (authMode === 'reset' ? 'Contraseña nueva' : 'Ingresar') + ' — WhiteBoard';
     $('#mode-note').classList.toggle('hidden', backend.mode !== 'local');
-    setTimeout(() => $('#auth-form').email.focus(), 0);
+    setTimeout(focusFirstField, 0);
   }
 
-  $('#auth-switch').addEventListener('click', e => {
+  $('#auth-switch').addEventListener('click', async e => {
     e.preventDefault();
-    setAuthMode(authMode === 'login' ? 'register' : 'login');
+    if (authMode === 'reset') {
+      // Abandona el cambio de contraseña: la sesión que abrió el link se cierra.
+      await backend.cancelRecovery();
+      user = null;
+      setAuthMode('login');
+      route();
+      return;
+    }
+    setAuthMode(AUTH_MODES[authMode].switchTo);
+    focusFirstField();
   });
 
   $('#auth-form').addEventListener('submit', async e => {
@@ -99,6 +169,25 @@
     authMessage('');
     try {
       const cred = { email: f.email.value, password: f.password.value, name: f.name.value };
+      if (authMode === 'forgot') {
+        if (!cred.email.trim()) throw new Error('Escribí el email de tu cuenta.');
+        const r = await backend.requestPasswordReset(cred.email);
+        if (r.sent) {
+          authMessage(`Si hay una cuenta con ${normEmail(cred.email)}, te llegó un email con un link para elegir una contraseña nueva. Revisá también la carpeta de spam.`, 'ok');
+        } else {
+          setAuthMode('reset'); // modo local: no hay emails, se cambia acá mismo
+          focusFirstField();
+        }
+        return;
+      }
+      if (authMode === 'reset') {
+        user = await backend.updatePassword(cred.password);
+        setAuthMode('login');
+        history.replaceState(null, '', '#/');
+        await route();
+        app.toast('Listo: tu contraseña nueva ya está guardada.');
+        return;
+      }
       if (authMode === 'register') {
         const r = await backend.signUp(cred);
         if (r.needsConfirm) {
@@ -110,7 +199,7 @@
       } else {
         user = await backend.signIn(cred);
       }
-      f.password.value = '';
+      setAuthMode('login'); // borra la contraseña y la vuelve a ocultar
       route();
     } catch (err) {
       authMessage(err.message);
@@ -123,6 +212,7 @@
     await leaveBoard();
     await backend.signOut();
     user = null;
+    setAuthMode('login');
     history.replaceState(null, '', '#/');
     route();
   }
@@ -389,12 +479,18 @@
       $('#loading').textContent = `No se pudo iniciar: ${err.message}`;
       return;
     }
-    backend.onAuthChange(u => {
-      if ((u && u.id) === (user && user.id)) return;
+    backend.onAuthChange((u, event) => {
+      if (event !== 'PASSWORD_RECOVERY' && (u && u.id) === (user && user.id)) return;
       user = u;
       route();
     });
-    setAuthMode('login');
+    setAuthMode(backend.recovering ? 'reset' : 'login');
+    if (backend.linkError) {
+      // El link del email venció o ya se usó: se avisa y se limpia la dirección.
+      history.replaceState(null, '', location.pathname + location.search + '#/');
+      if (!user) authMessage(backend.linkError);
+      else app.toast(backend.linkError);
+    }
     route();
   }
 

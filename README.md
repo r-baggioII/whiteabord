@@ -11,7 +11,7 @@ Pizarra infinita inspirada en Miro. Hay dos versiones con las mismas funciones y
 ./serve.sh               # sirve web/ en http://localhost:8765 y abre el navegador
 ```
 
-- Al entrar aparece la pantalla de **login**. La primera vez, registrate con tu email y una contraseña.
+- Al entrar aparece la pantalla de **login**. La primera vez, registrate con tu email y una contraseña. El ojo al lado del campo muestra la contraseña mientras la escribís, y *¿Olvidaste tu contraseña?* te manda un email para elegir una nueva.
 - Después ves **tus tableros** y los que otras personas **compartieron con vos**. Cada tablero se guarda solo mientras trabajás.
 - **Compartir**: dentro de un tablero, tocá *Compartir* y escribí el email de la otra persona. Puede ser alguien que todavía no tiene cuenta: va a ver el tablero cuando se registre con ese email. Todas las personas con acceso pueden editar a la vez. Se ven los cursores y las caras de quién está conectado, y cada cambio aparece en vivo para los demás. *Deshacer* deshace solo tus cambios.
 - *Menú → Descargar copia* guarda un `.wboard`. *Menú → Reemplazar con un archivo* carga un `.wboard` en el tablero abierto (también los de la versión de escritorio).
@@ -28,6 +28,8 @@ Pizarra infinita inspirada en Miro. Hay dos versiones con las mismas funciones y
 3. **Confirmación de email.** En *Authentication → Sign In / Providers → Email*:
    - Para probar rápido, desactivá *Confirm email*: así se entra apenas te registrás.
    - Si la dejás activada, en *Authentication → URL Configuration* poné la dirección de tu app de Vercel como *Site URL*, para que el link del email vuelva a la app.
+   - **Recuperar la contraseña** (*¿Olvidaste tu contraseña?* en el login) también manda un email con un link que vuelve a la app: configurá la *Site URL* igual, aunque no uses la confirmación. Al abrir el link aparece el formulario para elegir una contraseña nueva.
+   - El servidor de email que trae Supabase de fábrica manda pocos emails por hora y solo a los miembros del equipo del proyecto. Para que les lleguen a todas las personas, configurá un SMTP propio en *Authentication → Emails → SMTP Settings*.
 4. **Claves.** En *Project Settings → API Keys* (o *Data API*), copiá la **Project URL** y la clave **anon / publishable**. Esa clave es pública por diseño: lo que protege los datos son los permisos del paso 2.
 5. **Vercel.** Subí esta carpeta a un repositorio de GitHub. En Vercel, elegí *Add New → Project* e importá el repositorio. El archivo `vercel.json` ya configura todo: publica `web/` y, en cada deploy, `scripts/build-config.mjs` escribe `web/js/config.js` con las claves.
 6. **Variables de entorno.** En *Environment Variables* agregá `SUPABASE_URL` y `SUPABASE_ANON_KEY` con los valores del paso 4, y tocá *Deploy*. Si después las cambiás, hacé *Redeploy*.

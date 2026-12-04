@@ -43,6 +43,9 @@ const SUPABASE_ERRORS = [
   [/rate limit|too many/i, 'Demasiados intentos. Esperá un momento y probá de nuevo.'],
   [/unable to validate email|invalid email/i, 'El email no es válido.'],
   [/failed to fetch|network/i, 'No hay conexión con el servidor.'],
+  [/should be different from the old/i, 'La contraseña nueva tiene que ser distinta de la anterior.'],
+  [/auth session missing|invalid or has expired|otp_expired|link.*expired/i, 'El link del email venció o ya se usó. Pedí uno nuevo.'],
+  [/only request this after|security purposes/i, 'Ya te mandamos un email hace poco. Esperá un minuto y probá de nuevo.'],
 ];
 function translateError(msg) {
   for (const [re, text] of SUPABASE_ERRORS) if (re.test(msg)) return text;
@@ -52,7 +55,17 @@ function translateError(msg) {
 class SupabaseBackend {
   constructor(cfg) {
     this.mode = 'supabase';
+    // Los links de los emails vuelven con datos en el #: hay que leerlos antes de
+    // crear el cliente, porque Supabase los consume y borra al iniciar.
+    const params = new URLSearchParams(location.hash.replace(/^#\/?/, ''));
+    this.recovering = params.get('type') === 'recovery'; // volvió del link de «olvidé mi contraseña»
+    this.linkError = params.get('error_description') || params.get('error_code')
+      ? translateError(`${params.get('error_code') || ''} ${params.get('error_description') || ''}`) : '';
     this.sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+    this.sb.auth.onAuthStateChange(event => {
+      if (event === 'PASSWORD_RECOVERY') this.recovering = true;
+      else if (event === 'SIGNED_OUT') this.recovering = false;
+    });
     this.realtimeUrl = String(cfg.realtimeUrl || '').replace(/\/+$/, '').replace(/^http/, 'ws');
     this.user = null;
   }
@@ -77,10 +90,35 @@ class SupabaseBackend {
 
   onAuthChange(cb) {
     // Se difiere: llamar a Supabase dentro de este callback puede bloquearlo.
-    this.sb.auth.onAuthStateChange((_event, session) => {
+    this.sb.auth.onAuthStateChange((event, session) => {
       this.user = this._map(session && session.user);
-      setTimeout(() => cb(this.user), 0);
+      setTimeout(() => cb(this.user, event), 0);
     });
+  }
+
+  /* Manda el email con el link para elegir una contraseña nueva. Supabase no
+   * dice si el email existe, para no revelar quién tiene cuenta. */
+  async requestPasswordReset(email) {
+    const { error } = await this.sb.auth.resetPasswordForEmail(normEmail(email), {
+      redirectTo: location.origin + location.pathname,
+    });
+    this._check(error);
+    return { sent: true };
+  }
+
+  // Se usa al volver desde el link del email (ya con una sesión de recuperación).
+  async updatePassword(password) {
+    if (String(password).length < 6) throw new Error('La contraseña tiene que tener al menos 6 caracteres.');
+    const { data, error } = await this.sb.auth.updateUser({ password });
+    this._check(error);
+    this.recovering = false;
+    this.user = this._map(data.user);
+    return this.user;
+  }
+
+  async cancelRecovery() {
+    this.recovering = false;
+    await this.signOut();
   }
 
   async signUp({ email, password, name }) {
@@ -253,6 +291,7 @@ class LocalBackend {
   constructor() {
     this.mode = 'local';
     this.user = null;
+    this.recovering = false;
   }
 
   _get(key, def) {
@@ -320,6 +359,30 @@ class LocalBackend {
     this._login(u);
     return this.user;
   }
+
+  /* En modo local no hay emails: todo vive en este navegador (cualquiera con
+   * acceso a él ya puede leer los datos), así que se cambia la clave acá mismo. */
+  async requestPasswordReset(email) {
+    const u = this._get('users', []).find(x => x.email === normEmail(email));
+    if (!u) throw new Error('No hay ninguna cuenta con ese email en este navegador.');
+    this.recovering = u.id;
+    return { sent: false };
+  }
+
+  async updatePassword(password) {
+    if (String(password).length < 6) throw new Error('La contraseña tiene que tener al menos 6 caracteres.');
+    const users = this._get('users', []);
+    const u = users.find(x => x.id === (this.recovering || (this.user && this.user.id)));
+    if (!u) throw new Error('No se encontró la cuenta.');
+    u.salt = uid();
+    u.pass = await this._hash(password, u.salt);
+    this._set('users', users);
+    this.recovering = false;
+    this._login(u);
+    return this.user;
+  }
+
+  async cancelRecovery() { this.recovering = false; }
 
   async signOut() {
     sessionStorage.removeItem('wb:session');
