@@ -26,14 +26,42 @@ function drawText(ctx, it) {
   ctx.font = fontString(it);
   ctx.fillStyle = css(it.text_color);
   ctx.textBaseline = 'middle';
-  const left = it.kind === 'text';
-  ctx.textAlign = left ? 'left' : 'center';
-  const x = left ? ta.x : ta.x + ta.w / 2;
-  let y = (left ? ta.y : ta.y + (ta.h - it._th) / 2) + it._lh / 2;
+  ctx.textAlign = 'left';
+  const align = textAlign(it);
+  let y = (it.kind === 'text' ? ta.y : ta.y + (ta.h - it._th) / 2) + it._lh / 2;
   for (const line of it._lines) {
-    ctx.fillText(line, x, y);
+    drawTextLine(ctx, line, ta, align, y);
     y += it._lh;
   }
+}
+
+/* Una línea con su alineación. En «justificado» se reparte el espacio sobrante entre
+ * las palabras (menos en la última línea de cada párrafo, como en un procesador de texto). */
+function drawTextLine(ctx, line, ta, align, y) {
+  const text = line.t.trimEnd();
+  if (!text) return;
+  const left = ta.x + line.ind;
+  const avail = ta.w - line.ind;
+  if (align === 'justify' && !line.end) {
+    const bm = line.bullet ? text.match(BULLET_RE) : null;
+    const head = bm ? bm[0] : '';
+    const words = text.slice(head.length).split(/\s+/).filter(Boolean);
+    if (words.length > 1) {
+      if (head) ctx.fillText(head, left, y);
+      const start = left + line.bullet;
+      const used = words.reduce((s, w) => s + ctx.measureText(w).width, 0);
+      const gap = (avail - line.bullet - used) / (words.length - 1);
+      let x = start;
+      for (const w of words) {
+        ctx.fillText(w, x, y);
+        x += ctx.measureText(w).width + gap;
+      }
+      return;
+    }
+  }
+  const w = ctx.measureText(text).width;
+  const x = align === 'center' ? left + (avail - w) / 2 : align === 'right' ? left + avail - w : left;
+  ctx.fillText(text, x, y);
 }
 
 function drawShape(ctx, it, rs) {
@@ -176,6 +204,30 @@ function drawConnector(ctx, c, rs, byId, selected) {
     const u = connectorTangent(g, 'start');
     drawArrowHead(ctx, g.p1, -u.x, -u.y, size);
   }
+  drawConnectorLabel(ctx, c, rs, byId);
+}
+
+/* Etiqueta en el medio de la flecha, sobre un fondo del color del tablero que corta la línea.
+ * Mientras se escribe se dibuja solo el fondo (el texto lo muestra el editor). */
+function drawConnectorLabel(ctx, c, rs, byId) {
+  const editing = rs.editingId === c.id;
+  if (!editing && !hasLabel(c)) return;
+  const r = labelRect(c, byId, editing ? 40 : 0);
+  ctx.fillStyle = rs.bg || BG_COLOR;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(r.x, r.y, r.w, r.h, 5); else ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.fill();
+  if (editing || !c._lines) return;
+  ctx.font = fontString(c);
+  ctx.fillStyle = css(c.text_color);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const ta = { x: r.x + 6, y: r.y + 3, w: r.w - 12, h: r.h - 6 };
+  let y = ta.y + c._lh / 2;
+  for (const line of c._lines) {
+    drawTextLine(ctx, line, ta, 'center', y);
+    y += c._lh;
+  }
 }
 
 function penPath(ctx, p) {
@@ -251,6 +303,18 @@ function drawOutline(ctx, it, zoom, byId, width) {
   }
 }
 
+/* Recuadro punteado alrededor de cada grupo seleccionado. */
+function drawGroupBoxes(ctx, rects, zoom) {
+  ctx.strokeStyle = SELECTION;
+  ctx.lineWidth = 1.5 / zoom;
+  ctx.setLineDash([6 / zoom, 4 / zoom]);
+  for (const r of rects) {
+    const b = padRect(r, 8 / zoom);
+    ctx.strokeRect(b.x, b.y, b.w, b.h);
+  }
+  ctx.setLineDash([]);
+}
+
 function drawSelection(ctx, items, zoom, byId, showHandles) {
   ctx.setLineDash([]);
   for (const it of items) {
@@ -304,6 +368,17 @@ function drawConnectionDots(ctx, it, zoom, hoverIndex) {
     ctx.strokeStyle = SELECTION;
     ctx.stroke();
   });
+}
+
+/* Punto del borde donde sale o se engancha la flecha. */
+function drawAnchorMark(ctx, p, zoom) {
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 5 / zoom, 0, Math.PI * 2);
+  ctx.fillStyle = SELECTION;
+  ctx.fill();
+  ctx.lineWidth = 2 / zoom;
+  ctx.strokeStyle = '#fff';
+  ctx.stroke();
 }
 
 /* Punto medio a lo largo del conector (para ubicar el menú flotante). */

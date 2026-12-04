@@ -628,3 +628,28 @@ dialog form { text-align: right; margin-top: 16px; }
   .share-btn { padding: 0 9px; font-size: 0; gap: 0; }
   .share-btn svg { width: 19px; height: 19px; }
 }
+
+/* ---------- menú flotante del texto ---------- */
+.text-pop { z-index: 12; padding: 3px; gap: 1px; }
+.text-pop .icon-btn { width: 32px; height: 32px; }
+.text-pop .icon-btn svg { width: 20px; height: 20px; }
+.text-pop .swatch { width: 32px; height: 32px; }
+.text-pop .sep { margin: 0 3px; }
+.text-pop #tp-bold b { font-size: 16px; }
+.tp-drop {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 4px 0 9px;
+  max-width: 150px;
+  white-space: nowrap;
+}
+.tp-drop:hover { background: var(--accent-soft); }
+.tp-drop span { overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; }
+.tp-drop svg { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tp-size { min-width: 52px; font-variant-numeric: tabular-nums; }
+.tp-menu { min-width: 0; max-height: min(420px, calc(100vh - 24px)); overflow-y: auto; z-index: 55; }
+.tp-menu button { justify-content: flex-start; gap: 9px; padding: 6px 12px 6px 10px; font-size: 14px; }
+.tp-menu button.current { background: var(--accent-mid); color: var(--accent); }
+.tp-menu svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }

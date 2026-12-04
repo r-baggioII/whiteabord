@@ -12,7 +12,7 @@
     y: 'triangle', n: 'sticky', t: 'text', l: 'connector', p: 'pen',
   };
   const HINTS = {
-    select: 'Arrastrá desde los puntos azules de una figura para sacar una flecha · doble clic para escribir · Espacio + arrastrar para mover el lienzo · Ctrl + rueda para zoom',
+    select: 'Arrastrá el fondo para moverte · rueda para zoom · Shift + arrastrar para seleccionar varios · Ctrl+G agrupa · doble clic para escribir',
     hand: 'Arrastrá para mover el lienzo',
     sticky: 'Clic o arrastrá para crear una nota adhesiva',
     text: 'Clic para escribir un texto',
@@ -30,6 +30,21 @@
     '#ff1a1a1a', '#ffe53935', '#fffb8c00', '#ff43a047', '#ff1e88e5', '#ff8e24aa',
     TRANSPARENT,
   ];
+  // Colores de las notas adhesivas: pasteles suaves y algunos más intensos.
+  const STICKY_PALETTE = [
+    '#fffff59d', '#ffffee58', '#ffffd54f', '#ffffcc80', '#ffffab91', '#ffff8a65',
+    '#fff8bbd0', '#fff48fb1', '#ffe1bee7', '#ffce93d8', '#ffd1c4e9', '#ffb39ddb',
+    '#ffbbdefb', '#ff90caf9', '#ffb2ebf2', '#ff80deea', '#ffb2dfdb', '#ff80cbc4',
+    '#ffc8e6c9', '#ffa5d6a7', '#fff0f4c3', '#ffe6ee9c', '#ffd7ccc8', '#ffffffff',
+  ];
+  const FONT_SIZES = [10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 80, 96, 128];
+  const ALIGN_LABELS = { left: 'Izquierda', center: 'Centro', right: 'Derecha', justify: 'Justificado' };
+  const ALIGN_ICONS = {
+    left: 'M4 6h16M4 10h10M4 14h16M4 18h10',
+    center: 'M4 6h16M7 10h10M4 14h16M7 18h10',
+    right: 'M4 6h16M10 10h10M4 14h16M10 18h10',
+    justify: 'M4 6h16M4 10h16M4 14h16M4 18h16',
+  };
   const CURSORS = {
     tl: 'nwse-resize', br: 'nwse-resize', tr: 'nesw-resize', bl: 'nesw-resize',
     t: 'ns-resize', b: 'ns-resize', l: 'ew-resize', r: 'ew-resize',
@@ -58,6 +73,7 @@
   let spaceDown = false;
   let hoverId = null, targetId = null;
   let dotsId = null, dotHover = -1;     // puntos de conexión visibles y el que está bajo el cursor
+  let anchorMark = null;                // punto del borde donde saldría o se engancharía una flecha
   let history = [], hindex = 0;
   let fileHandle = null;
   let clip = null, clipText = null, pasteCount = 0;
@@ -129,10 +145,12 @@
       drawOutline(ctx, byId.get(hoverId), z, byId, 1.5);
     }
     if (targetId && byId.get(targetId)) drawOutline(ctx, byId.get(targetId), z, byId, 2.5);
+    if (anchorMark) drawAnchorMark(ctx, anchorMark, z);
     const dotsItem = dotsId && !S.editing && S.tool === 'select' && !drag ? byId.get(dotsId) : null;
     if (dotsItem) drawConnectionDots(ctx, dotsItem, z, dotHover);
     const showHandles = !drag || !['move', 'create', 'pen'].includes(drag.mode);
     drawSelection(ctx, selectedItems(), z, byId, showHandles && !S.editing);
+    drawGroupBoxes(ctx, selectedGroupRects(byId), z);
     if (drag && drag.mode === 'marquee') {
       const r = normRect(drag.start, drag.cur);
       ctx.fillStyle = 'rgba(66,98,255,0.08)';
@@ -144,6 +162,7 @@
     drawCursors();
     if (S.editing) positionEditor();
     updateArrowPop(byId);
+    updateTextPop(byId);
     $('#empty').classList.toggle('hidden', S.items.length > 0 || CREATION_TOOLS.includes(S.tool));
   }
 
@@ -160,7 +179,8 @@
     if (wasHidden) updateStyleBar();
     const mid = connectorMid(connectorGeom(c, byId));
     const s = toScreen(mid.x, mid.y);
-    const w = pop.offsetWidth, h = pop.offsetHeight, gap = 22;
+    const w = pop.offsetWidth, h = pop.offsetHeight;
+    const gap = 22 + (hasLabel(c) ? (labelRect(c, byId).h / 2) * S.zoom : 0);
     // Probar arriba, abajo, a la derecha y a la izquierda; usar el primer lugar que no tape las figuras unidas.
     const avoid = [c.src, c.dst].map(id => id && byId.get(id)).filter(Boolean).map(it => {
       const a = toScreen(it.x, it.y);
@@ -171,9 +191,133 @@
       { x: s.x - w / 2, y: s.y - h - gap }, { x: s.x - w / 2, y: s.y + gap },
       { x: s.x + gap, y: s.y - h / 2 }, { x: s.x - w - gap, y: s.y - h / 2 },
     ].map(fit);
-    const best = candidates.find(r => !avoid.some(a => rectsIntersect(a, r))) || candidates[0];
+    // El texto de la flecha no se tapa nunca; las figuras unidas, si se puede.
+    let label = null;
+    if (hasLabel(c)) {
+      const lr = labelRect(c, byId), la = toScreen(lr.x, lr.y);
+      label = { x: la.x - 4, y: la.y - 4, w: lr.w * S.zoom + 8, h: lr.h * S.zoom + 8 };
+    }
+    const free = r => !label || !rectsIntersect(label, r);
+    const best = candidates.find(r => free(r) && !avoid.some(a => rectsIntersect(a, r)))
+      || candidates.find(free) || candidates[0];
     pop.style.left = `${best.x}px`;
     pop.style.top = `${best.y}px`;
+  }
+
+  /* Menú flotante del texto: sobre lo seleccionado (o lo que se está escribiendo). Es corto
+   * a propósito: tipografía, tamaño, negrita, alineación, viñetas, colores y agrupar. */
+  function updateTextPop(byId) {
+    const pop = $('#text-pop');
+    const sel = selectedItems();
+    // Mientras se escribe la etiqueta de una flecha, el menú sirve para el texto de la etiqueta.
+    const labelEditing = !!S.editing && sel.length === 1 && sel[0].type === 'connector';
+    const shapes = sel.filter(it => it.type === 'shape' || labelEditing);
+    const multi = sel.length > 1;
+    const show = !drag && sel.length && (shapes.length || multi)
+      && !(sel.length === 1 && sel[0].type === 'connector' && !labelEditing);
+    if (!show) {
+      if (!pop.classList.contains('hidden')) { pop.classList.add('hidden'); $('#tp-menu').classList.add('hidden'); }
+      return;
+    }
+    const wasHidden = pop.classList.contains('hidden');
+    pop.classList.remove('hidden');
+    pop.querySelectorAll('.tp-text-part').forEach(el => el.classList.toggle('hidden', !shapes.length));
+    $('.tp-fill').classList.toggle('hidden', !shapes.some(it => it.type === 'shape' && it.kind !== 'text'));
+    $('#tp-align').classList.toggle('hidden', labelEditing);
+    const grouped = selectionIsGroup();
+    pop.querySelectorAll('.tp-group-part').forEach(el => el.classList.toggle('hidden', !multi && !grouped));
+    $('#tp-group').classList.toggle('active', grouped);
+    $('#tp-group').title = grouped ? 'Desagrupar (Ctrl+Shift+G)' : 'Agrupar (Ctrl+G)';
+    if (wasHidden) updateStyleBar();
+    const b = labelEditing ? labelRect(sel[0], byId, 40) : unionRects(sel.map(it => itemBounds(it, byId)));
+    const a = toScreen(b.x, b.y), z = toScreen(b.x + b.w, b.y + b.h);
+    // Separado lo suficiente para no tapar los puntos azules de las flechas.
+    const w = pop.offsetWidth, h = pop.offsetHeight, gap = DOT_OFFSET_PX + DOT_RADIUS_PX + 10;
+    const minTop = $('.topbar').getBoundingClientRect().bottom + 8;   // no tapar la barra de arriba
+    let top = a.y - h - gap;
+    if (top < minTop) top = z.y + gap;               // no entra arriba: debajo
+    if (top + h > ch - 8) top = clamp(a.y + 8, minTop, ch - h - 8);
+    pop.style.left = `${clamp((a.x + z.x) / 2 - w / 2, 8, cw - w - 8)}px`;
+    pop.style.top = `${top}px`;
+  }
+
+  // Menú chico que se abre debajo de un botón del menú flotante.
+  function openTpMenu(btn, entries) {
+    const m = $('#tp-menu');
+    if (!m.classList.contains('hidden') && m.dataset.owner === btn.id) { hideMenus(); return; }
+    hideMenus();
+    m.dataset.owner = btn.id;
+    m.innerHTML = '';
+    for (const en of entries) {
+      const b = document.createElement('button');
+      b.className = en.current ? 'current' : '';
+      if (en.icon) b.innerHTML = `<svg viewBox="0 0 24 24"><path d="${en.icon}"/></svg>`;
+      const span = document.createElement('span');
+      span.textContent = en.label;
+      if (en.font) span.style.fontFamily = en.font;
+      b.appendChild(span);
+      b.addEventListener('click', e => { e.stopPropagation(); hideMenus(); en.run(); });
+      m.appendChild(b);
+    }
+    m.classList.remove('hidden');
+    const r = btn.getBoundingClientRect();
+    m.style.left = `${clamp(r.left, 8, window.innerWidth - m.offsetWidth - 8)}px`;
+    const below = r.bottom + 6;
+    m.style.top = `${below + m.offsetHeight > window.innerHeight - 8 ? Math.max(8, r.top - m.offsetHeight - 6) : below}px`;
+  }
+
+  function currentTextStyle() {
+    const shape = selectedItems().find(it => it.type === 'shape' || (it.type === 'connector' && it.id === S.editing));
+    const d = S.defaults;
+    return shape
+      ? { font_family: shape.font_family || 'sans', font_size: shape.font_size, align: textAlign(shape) }
+      : { font_family: d.font_family || 'sans', font_size: d.font_size, align: d.align || 'center' };
+  }
+
+  $('#tp-font').addEventListener('click', e => {
+    e.stopPropagation();
+    const cur = currentTextStyle().font_family;
+    FONTS.forEach(f => requestFont(f.id));
+    openTpMenu(e.currentTarget, FONTS.map(f => ({
+      label: f.label, font: f.css, current: f.id === cur, run: () => applyStyle({ font_family: f.id }),
+    })));
+  });
+  $('#tp-size').addEventListener('click', e => {
+    e.stopPropagation();
+    const cur = Math.round(currentTextStyle().font_size);
+    openTpMenu(e.currentTarget, FONT_SIZES.map(n => ({ label: String(n), current: n === cur, run: () => applyStyle({ font_size: n }) })));
+  });
+  $('#tp-align').addEventListener('click', e => {
+    e.stopPropagation();
+    const cur = currentTextStyle().align;
+    openTpMenu(e.currentTarget, ALIGNS.map(a => ({
+      label: ALIGN_LABELS[a], icon: ALIGN_ICONS[a], current: a === cur, run: () => applyStyle({ align: a }),
+    })));
+  });
+  $('#tp-bold').addEventListener('click', toggleBold);
+  $('#tp-list').addEventListener('click', toggleList);
+  $('#tp-group').addEventListener('click', () => toggleGroup());
+
+  /* Viñetas: escribiendo, en los renglones donde está el cursor; si no, en todo el texto
+   * de las figuras elegidas. */
+  function toggleList() {
+    const it = S.editing ? find(S.editing) : null;
+    if (it) {
+      const v = editor.value;
+      const a = v.lastIndexOf('\n', editor.selectionStart - 1) + 1;
+      let bEnd = v.indexOf('\n', editor.selectionEnd);
+      if (bEnd < 0) bEnd = v.length;
+      const block = toggleBullets(v.slice(a, bEnd));
+      setEditorText(v.slice(0, a) + block + v.slice(bEnd), a + block.length, a + block.length);
+      updateStyleBar();
+      return;
+    }
+    const shapes = selectedItems().filter(x => x.type === 'shape');
+    if (!shapes.length) return;
+    const on = !shapes.every(x => x.text.trim() && x.text.split('\n').filter(p => p.trim()).every(p => BULLET_RE.test(p)));
+    for (const x of shapes) { x.text = toggleBullets(x.text, on); layoutText(x); }
+    commit();
+    updateStyleBar();
   }
 
   function resizeCanvas() {
@@ -627,6 +771,101 @@
     return null;
   }
 
+  /* ------------------------------------------------------------------ grupos */
+  function groupMembers(it) {
+    if (!it.group) return [it.id];
+    return S.items.filter(x => x.group === it.group).map(x => x.id);
+  }
+
+  // Si se eligió una parte de un grupo, se suma el grupo entero.
+  function withGroups(ids) {
+    const groups = new Set();
+    for (const it of S.items) if (ids.has(it.id) && it.group) groups.add(it.group);
+    if (!groups.size) return ids;
+    const out = new Set(ids);
+    for (const it of S.items) if (groups.has(it.group)) out.add(it.id);
+    return out;
+  }
+
+  // Grupos que están enteros en la selección (para el recuadro punteado).
+  function selectedGroupRects(byId) {
+    if (S.sel.size < 2) return [];
+    const by = new Map();
+    for (const it of S.items) {
+      if (!it.group) continue;
+      if (!by.has(it.group)) by.set(it.group, []);
+      by.get(it.group).push(it);
+    }
+    const rects = [];
+    for (const members of by.values()) {
+      if (members.length > 1 && members.every(it => S.sel.has(it.id))) {
+        rects.push(unionRects(members.map(it => itemBounds(it, byId))));
+      }
+    }
+    return rects;
+  }
+
+  // La selección es exactamente un grupo (para ofrecer «Desagrupar»).
+  function selectionIsGroup() {
+    const sel = selectedItems();
+    return sel.length > 1 && !!sel[0].group && sel.every(it => it.group === sel[0].group)
+      && S.items.filter(it => it.group === sel[0].group).length === sel.length;
+  }
+
+  function groupSelection() {
+    if (S.editing) finishEditing();
+    if (S.sel.size < 2) { toast('Elegí dos o más elementos con Shift + clic para agruparlos'); return; }
+    const g = uid();
+    for (const it of selectedItems()) it.group = g;
+    commit();
+    toast('Agrupados: ahora se seleccionan y se mueven juntos');
+  }
+
+  function ungroupSelection() {
+    if (S.editing) finishEditing();
+    const sel = selectedItems().filter(it => it.group);
+    if (!sel.length) return;
+    for (const it of sel) delete it.group;
+    commit();
+    toast('Grupo separado');
+  }
+
+  const toggleGroup = () => (selectionIsGroup() ? ungroupSelection() : groupSelection());
+
+  /* Borde de una figura bajo el cursor: desde ahí se puede sacar una flecha (de cualquier
+   * punto, no solo de los puntos azules). Gana la figura de más arriba: si el cursor cae
+   * adentro de una figura que tapa a otra, no hay borde. */
+  const EDGE_PX = 7;
+  function edgeAt(w) {
+    if (S.tool !== 'select' || S.editing) return null;
+    const tol = EDGE_PX / S.zoom;
+    for (let i = S.items.length - 1; i >= 0; i--) {
+      const it = S.items[i];
+      if (!isBox(it)) continue;
+      if (!rectsIntersect(padRect(it, tol), { x: w.x, y: w.y, w: 0, h: 0 })) continue;
+      const q = borderPoint(it, w);
+      // En elementos chicos en pantalla el borde ocuparía casi todo: ahí se usan los puntos azules.
+      if (Math.hypot(q.x - w.x, q.y - w.y) <= tol && Math.min(it.w, it.h) * S.zoom > 40) {
+        const a = anchorFor(it, q, S.zoom) || [(q.x - it.x) / it.w, (q.y - it.y) / it.h];
+        return { it, anchor: a, pt: anchorPoint(it, a) };
+      }
+      if (containsPoint(it, w)) return null;
+    }
+    return null;
+  }
+
+  // Enganche al soltar una flecha sobre una figura, y la marca que lo muestra mientras se arrastra.
+  function dropTarget(w, excludeId) {
+    const tg = shapeNear(w, excludeId);
+    if (!tg) return { tg: null, anchor: null };
+    return { tg, anchor: anchorFor(tg, w, S.zoom) };
+  }
+  function markDrop(w, excludeId) {
+    const { tg, anchor } = dropTarget(w, excludeId);
+    targetId = tg ? tg.id : null;
+    anchorMark = tg && anchor ? anchorPoint(tg, anchor) : null;
+  }
+
   function dotAt(p) {
     const it = dotsId ? find(dotsId) : null;
     if (!it || S.editing || S.tool !== 'select') return -1;
@@ -643,7 +882,9 @@
       src_pt: [w.x, w.y], dst_pt: [w.x, w.y],
       stroke: alpha(S.defaults.stroke) ? S.defaults.stroke : '#ff1a1a1a',
       stroke_width: Math.max(1, S.defaults.stroke_width), arrow: S.defaults.arrow, line: S.defaults.line,
+      text: '', font_size: 14, text_color: '#ff1a1a1a', bold: false, font_family: 'sans',
     };
+    layoutText(c);
     S.items.push(c);
     S.sel.clear();
     return c;
@@ -668,8 +909,10 @@
   }
 
   /* ------------------------------------------------------------------ edición de texto */
+  const canWrite = it => !!it && (it.type === 'shape' || it.type === 'connector');
+
   function startEditing(it, selectAll = false) {
-    if (!it || it.type !== 'shape') return;
+    if (!canWrite(it)) return;
     if (S.editing) finishEditing();
     S.editing = it.id;
     S.sel = new Set([it.id]);
@@ -686,13 +929,30 @@
   function positionEditor() {
     const it = find(S.editing);
     if (!it) return;
-    const ta = textArea(it);
     const z = S.zoom;
+    if (it.type === 'connector') {
+      // Etiqueta de flecha: centrada en la mitad del recorrido y tan ancha como el texto.
+      const r = labelRect(it, indexMap(), 40);
+      const c = toScreen(r.cx, r.cy);
+      const w = (r.w - 8) * z + 6;
+      editor.style.font = fontString(it, z);
+      editor.style.lineHeight = String(LINE_HEIGHT);
+      editor.style.color = css(it.text_color);
+      editor.style.textAlign = 'center';
+      editor.style.width = `${w}px`;
+      editor.style.left = `${c.x - w / 2}px`;
+      editor.style.height = '0px';
+      const h = Math.max(editor.scrollHeight, it.font_size * LINE_HEIGHT * z);
+      editor.style.height = `${h}px`;
+      editor.style.top = `${c.y - h / 2}px`;
+      return;
+    }
+    const ta = textArea(it);
     const s = toScreen(ta.x, ta.y);
     editor.style.font = fontString(it, z);
     editor.style.lineHeight = String(LINE_HEIGHT);
     editor.style.color = css(it.text_color);
-    editor.style.textAlign = it.kind === 'text' ? 'left' : 'center';
+    editor.style.textAlign = textAlign(it);
     editor.style.left = `${s.x}px`;
     editor.style.width = `${Math.max(ta.w * z, 20)}px`;
     editor.style.height = '0px';
@@ -710,6 +970,7 @@
     if (it) {
       it.text = editor.value;
       layoutText(it);
+      if (it.type === 'connector' && !it.text.trim()) { it.text = ''; layoutText(it); }
       if (it.kind === 'text' && !it.text.trim()) {
         S.items = S.items.filter(x => x !== it);
         S.sel.delete(it.id);
@@ -731,8 +992,36 @@
     if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
       e.preventDefault();
       finishEditing();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      toggleBold();
+      return;
+    }
+    // En una lista con viñetas, Enter sigue la lista; Enter en una viñeta vacía la termina.
+    if (e.key === 'Enter' && !e.shiftKey && editor.selectionStart === editor.selectionEnd) {
+      const v = editor.value, pos = editor.selectionStart;
+      const lineStart = v.lastIndexOf('\n', pos - 1) + 1;
+      const line = v.slice(lineStart, pos);
+      const bm = line.match(BULLET_RE);
+      if (!bm) return;
+      e.preventDefault();
+      if (!line.slice(bm[0].length).trim() && !v.slice(pos).split('\n')[0].trim()) {
+        setEditorText(v.slice(0, lineStart) + v.slice(pos), lineStart, lineStart);
+      } else {
+        const ins = '\n' + bm[0];
+        setEditorText(v.slice(0, pos) + ins + v.slice(pos), pos + ins.length, pos + ins.length);
+      }
     }
   });
+
+  // Cambia el texto del editor sin perder el lugar del cursor (y actualiza la figura).
+  function setEditorText(value, a, b) {
+    editor.value = value;
+    editor.setSelectionRange(a, b);
+    editor.dispatchEvent(new Event('input'));
+  }
   editor.addEventListener('blur', () => {
     if (!document.hasFocus()) return;   // la ventana perdió el foco: seguir editando al volver
     finishEditing();
@@ -781,7 +1070,12 @@
       S.sel = new Set([it.id]);
       drag = { mode: 'textcreate', item: it };
     } else if (t === 'connector') {
-      const c = newConnector(shapeNear(w), w);
+      const src = shapeNear(w);
+      const c = newConnector(src, w);
+      if (src) {
+        const a = anchorFor(src, w, S.zoom);
+        if (a) c.src_anchor = a;
+      }
       drag = { mode: 'connector', item: c, startScreen: p };
     } else if (t === 'pen') {
       const pen = {
@@ -821,21 +1115,29 @@
       const end = endpointAt(single, p);
       if (end) { drag = { mode: 'endpoint', item: single, end }; return; }
     }
+    const edge = edgeAt(w);
+    if (edge) {
+      const c = newConnector(edge.it, edge.pt);
+      c.src_anchor = edge.anchor;
+      drag = { mode: 'connector', item: c, startScreen: p, fromEdge: edge.it.id };
+      return;
+    }
     const byId = indexMap();
     const hit = itemAt(w, byId);
     const now = performance.now();
     const dbl = hit && lastDown.id === hit.id && now - lastDown.t < 450 && Math.hypot(p.x - lastDown.x, p.y - lastDown.y) < 6;
     lastDown = { t: now, x: p.x, y: p.y, id: hit ? hit.id : null };
-    if (dbl && hit.type === 'shape') {
+    if (dbl && canWrite(hit)) {
       drag = { mode: 'dbledit', item: hit };
       return;
     }
     if (hit) {
+      const ids = groupMembers(hit);     // si es parte de un grupo, se toma el grupo entero
       if (e.shiftKey) {
-        if (S.sel.has(hit.id)) { S.sel.delete(hit.id); return; }
-        S.sel.add(hit.id);
+        if (ids.every(id => S.sel.has(id))) { ids.forEach(id => S.sel.delete(id)); return; }
+        ids.forEach(id => S.sel.add(id));
       } else if (!S.sel.has(hit.id)) {
-        S.sel = new Set([hit.id]);
+        S.sel = new Set(ids);
       }
       const orig = new Map();
       for (const it of selectedItems()) {
@@ -844,9 +1146,13 @@
           : { x: it.x, y: it.y });
       }
       drag = { mode: 'move', start: w, orig };
-    } else {
-      if (!e.shiftKey) S.sel.clear();
+    } else if (e.shiftKey) {
+      // Shift + arrastrar sobre el fondo: seleccionar con un recuadro (se suma a lo ya elegido).
       drag = { mode: 'marquee', start: w, cur: w, base: new Set(S.sel) };
+    } else {
+      // Arrastrar el fondo mueve el lienzo; un clic sin mover deselecciona.
+      drag = { mode: 'pan', sx: p.x, sy: p.y, px: S.panX, py: S.panY, clickClears: true };
+      updateCursor('grabbing');
     }
   }
 
@@ -875,9 +1181,9 @@
       }
       case 'connector': {
         d.item.dst = null;
+        delete d.item.dst_anchor;
         d.item.dst_pt = [w.x, w.y];
-        const tg = shapeNear(w, d.item.src);
-        targetId = tg ? tg.id : null;
+        markDrop(w, d.item.src);
         break;
       }
       case 'pen': {
@@ -916,15 +1222,14 @@
         const byId = indexMap();
         S.sel = new Set(d.base);
         for (const it of S.items) if (rectsIntersect(itemBounds(it, byId), r)) S.sel.add(it.id);
+        S.sel = withGroups(S.sel);
         break;
       }
       case 'endpoint': {
         const c = d.item;
-        if (d.end === 'src') { c.src = null; c.src_pt = [w.x, w.y]; }
-        else { c.dst = null; c.dst_pt = [w.x, w.y]; }
-        const other = d.end === 'src' ? c.dst : c.src;
-        const tg = shapeNear(w, other);
-        targetId = tg ? tg.id : null;
+        if (d.end === 'src') { c.src = null; delete c.src_anchor; c.src_pt = [w.x, w.y]; }
+        else { c.dst = null; delete c.dst_anchor; c.dst_pt = [w.x, w.y]; }
+        markDrop(w, d.end === 'src' ? c.dst : c.src);
         break;
       }
     }
@@ -947,7 +1252,11 @@
       if (h.includes('t')) top = bottom - nh; else bottom = top + nh;
     }
     Object.assign(it, { x: left, y: top, w: right - left, h: bottom - top });
+    // Texto libre: las esquinas y los tiradores de arriba/abajo fijan la altura (como en las figuras);
+    // los de los costados solo cambian el ancho y la altura sigue al texto.
+    if (it.type === 'shape' && it.kind === 'text' && (h.includes('t') || h.includes('b'))) it.fixed_h = true;
     layoutText(it);
+    if (h.includes('t')) it.y = bottom - it.h;   // si el texto no entra, crece hacia arriba
   }
 
   function onPointerUp(e) {
@@ -955,11 +1264,13 @@
     const d = drag;
     drag = null;
     targetId = null;
+    anchorMark = null;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
     const p = canvasPoint(e);
     const w = toWorld(p.x, p.y);
     switch (d.mode) {
       case 'pan':
+        if (d.clickClears && Math.hypot(p.x - d.sx, p.y - d.sy) < 4 && S.sel.size) S.sel.clear();
         break;
       case 'create': {
         const it = d.item;
@@ -983,10 +1294,16 @@
         break;
       case 'connector': {
         const c = d.item;
-        const tg = shapeNear(w, c.src);
-        if (tg) c.dst = tg.id;
+        const { tg, anchor } = dropTarget(w, c.src);
+        if (tg) {
+          c.dst = tg.id;
+          if (anchor) c.dst_anchor = anchor;
+        }
         if (!c.dst && Math.hypot(p.x - d.startScreen.x, p.y - d.startScreen.y) < 6) {
           S.items = S.items.filter(x => x !== c);
+          // Un clic en el borde (sin arrastrar) selecciona la figura, como un clic adentro.
+          const src = d.fromEdge && find(d.fromEdge);
+          if (src) S.sel = new Set(groupMembers(src));
         } else {
           S.sel = new Set([c.id]);
           setTool('select');
@@ -1007,10 +1324,10 @@
       }
       case 'endpoint': {
         const c = d.item;
-        const other = d.end === 'src' ? c.dst : c.src;
-        const tg = shapeNear(w, other);
+        const { tg, anchor } = dropTarget(w, d.end === 'src' ? c.dst : c.src);
         if (tg) {
-          if (d.end === 'src') c.src = tg.id; else c.dst = tg.id;
+          c[d.end] = tg.id;
+          if (anchor) c[`${d.end}_anchor`] = anchor;
         }
         commit();
         break;
@@ -1026,7 +1343,8 @@
 
   function updateHover(p, w) {
     let cursor = null, hid = null;
-    const prevDots = dotsId, prevDot = dotHover;
+    const prevDots = dotsId, prevDot = dotHover, prevMark = anchorMark;
+    anchorMark = null;
     if (S.tool === 'select' && !spaceDown) {
       const single = singleSelected();
       const h = single && isBox(single) ? handleAt(single, p) : null;
@@ -1034,6 +1352,10 @@
       if (dotHover >= 0) cursor = 'crosshair';
       else if (h) cursor = CURSORS[h];
       else if (single && single.type === 'connector' && endpointAt(single, p)) cursor = 'crosshair';
+      else {
+        const edge = edgeAt(w);
+        if (edge) { cursor = 'crosshair'; anchorMark = edge.pt; }
+      }
       if (dotHover < 0) {
         const it = itemAt(w);
         if (it && !cursor) { hid = it.id; cursor = S.sel.has(it.id) ? 'move' : 'pointer'; }
@@ -1045,10 +1367,10 @@
       dotsId = null;
       dotHover = -1;
     }
-    if (prevDots !== dotsId || prevDot !== dotHover) invalidate();
+    if (prevDots !== dotsId || prevDot !== dotHover || prevMark !== anchorMark) invalidate();
     if (S.tool === 'connector') {
-      const s = shapeNear(w);
-      if ((s ? s.id : null) !== targetId) { targetId = s ? s.id : null; invalidate(); }
+      markDrop(w, null);
+      invalidate();
     }
     if (hid !== hoverId) { hoverId = hid; invalidate(); }
     updateCursor(cursor);
@@ -1091,17 +1413,18 @@
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? ch : 1;
-    let dx = e.deltaX * unit, dy = e.deltaY * unit;
-    if (e.ctrlKey || e.metaKey) {
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    // La rueda (y el pellizco del trackpad) hacen zoom donde está el mouse;
+    // el desplazamiento horizontal del trackpad sigue moviendo el lienzo.
+    if (dy) {
       const p = canvasPoint(e);
-      zoomAt(Math.pow(2, -clamp(dy, -100, 100) / 250), p.x, p.y);
-      return;
+      zoomAt(Math.pow(2, -clamp(dy, -100, 100) / (e.ctrlKey || e.metaKey ? 120 : 300)), p.x, p.y);
     }
-    if (e.shiftKey && !dx) { dx = dy; dy = 0; }
-    S.panX -= dx;
-    S.panY -= dy;
-    scheduleViewSave();
-    invalidate();
+    if (dx && !(e.ctrlKey || e.metaKey)) {
+      S.panX -= dx;
+      scheduleViewSave();
+      invalidate();
+    }
   }, { passive: false });
 
   /* ------------------------------------------------------------------ operaciones */
@@ -1157,6 +1480,8 @@
       return;
     }
     for (const it of sel) setStyle(it, kw);
+    // El último color elegido para una nota es el de las notas nuevas.
+    if ('fill' in kw && alpha(kw.fill) && sel.every(it => it.kind === 'sticky')) S.defaults.sticky_fill = kw.fill;
     if (S.editing) positionEditor();
     commit();
     updateStyleBar();
@@ -1178,11 +1503,13 @@
   function pasteData(data, offset) {
     Object.assign(S.assets, data.assets || {});
     const dicts = (data.items || []).slice().sort((a, b) => (a.z || 0) - (b.z || 0));
-    const idmap = {}, created = [];
+    const idmap = {}, created = [], groups = {};
+    const regroup = it => { if (it.group) it.group = groups[it.group] || (groups[it.group] = uid()); };
     for (const d of dicts) {
       if (d.type === 'connector') continue;
       const it = fromDict(d);
       if (!it) continue;
+      regroup(it);
       idmap[d.id] = it.id = uid();
       it.x += offset; it.y += offset;
       created.push(it);
@@ -1190,6 +1517,7 @@
     for (const d of dicts) {
       if (d.type !== 'connector') continue;
       const c = fromDict(d);
+      regroup(c);
       c.id = uid();
       c.src = idmap[d.src] || null;
       c.dst = idmap[d.dst] || null;
@@ -1540,7 +1868,7 @@
     c.fillStyle = '#ffffff';
     c.fillRect(0, 0, off.width, off.height);
     c.setTransform(scale, 0, 0, scale, -b.x * scale, -b.y * scale);
-    const rs = { scale, zoom: 1, editingId: null, getImage };
+    const rs = { scale, zoom: 1, editingId: null, getImage, bg: '#ffffff' };
     for (const it of S.items) drawItem(c, it, rs, byId, false);
     off.toBlob(blob => {
       if (blob) { download(blob, `${safeName()}.png`); toast('Imagen exportada'); }
@@ -1572,6 +1900,7 @@
     }
     let lineStyle = d.line;
     if (conn) { arrow = conn.arrow; lineStyle = conn.line; }
+    if (conn && conn.id === S.editing) ({ text_color: tc, font_size: size, bold } = conn);
     // Mostrar sólo los controles que aplican a lo seleccionado.
     const none = !sel.length;
     const has = t => sel.some(it => it.type === t);
@@ -1593,6 +1922,16 @@
     if (document.activeElement !== $('#fontsize')) $('#fontsize').value = Math.round(size);
     $('#bold').classList.toggle('active', !!bold);
     $('#arrow').value = arrow;
+    const ts = currentTextStyle();
+    $('#tp-font-label').textContent = fontDef(ts.font_family).label;
+    $('#tp-font-label').style.fontFamily = fontDef(ts.font_family).css;
+    $('#tp-size-label').textContent = Math.round(ts.font_size);
+    $('#tp-bold').classList.toggle('active', !!bold);
+    $('#tp-align-path').setAttribute('d', ALIGN_ICONS[ts.align]);
+    $('#tp-align').title = `Alineación: ${ALIGN_LABELS[ts.align].toLowerCase()}`;
+    const textNow = S.editing ? editor.value : shape ? shape.text : '';
+    const paras = textNow.split('\n').filter(p => p.trim());
+    $('#tp-list').classList.toggle('active', !!paras.length && paras.every(p => BULLET_RE.test(p)));
   }
 
   function openPalette(btn) {
@@ -1603,7 +1942,9 @@
     const current = btn.dataset.value;
     pal.dataset.prop = prop;
     pal.innerHTML = '';
-    for (const c of PALETTE) {
+    const sel = selectedItems();
+    const stickies = prop === 'fill' && (sel.length ? sel.every(it => it.kind === 'sticky') : S.tool === 'sticky');
+    for (const c of stickies ? STICKY_PALETTE : PALETTE) {
       const b = document.createElement('button');
       b.className = 'sw' + (alpha(c) === 0 ? ' none' : '') + (c === current ? ' current' : '');
       b.style.setProperty('--c', css(c));
@@ -1623,16 +1964,22 @@
     const r = btn.getBoundingClientRect();
     pal.classList.remove('hidden');
     pal.style.left = `${clamp(r.left, 8, window.innerWidth - pal.offsetWidth - 8)}px`;
-    pal.style.top = `${r.bottom + 8}px`;
+    const below = r.bottom + 8;
+    pal.style.top = `${below + pal.offsetHeight > window.innerHeight - 8 ? Math.max(8, r.top - pal.offsetHeight - 8) : below}px`;
   }
 
   document.querySelectorAll('.swatch').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openPalette(b); }));
   $('#width').addEventListener('input', e => { if (e.target.value !== '') applyStyle({ stroke_width: +e.target.value }); });
   $('#fontsize').addEventListener('input', e => { if (+e.target.value >= 6) applyStyle({ font_size: +e.target.value }); });
-  $('#bold').addEventListener('click', () => applyStyle({ bold: !$('#bold').classList.contains('active') }));
+  function toggleBold() { applyStyle({ bold: !$('#bold').classList.contains('active') }); }
+  $('#bold').addEventListener('click', toggleBold);
   $('#arrow').addEventListener('change', e => { applyStyle({ arrow: e.target.value }); e.target.blur(); });
   document.querySelectorAll('[data-line]').forEach(b => b.addEventListener('click', () => applyStyle({ line: b.dataset.line })));
   document.querySelectorAll('[data-arrow]').forEach(b => b.addEventListener('click', () => applyStyle({ arrow: b.dataset.arrow })));
+  $('#arrow-text').addEventListener('click', () => {
+    const c = singleSelected();
+    if (c && c.type === 'connector') startEditing(c, true);
+  });
   document.querySelectorAll('[data-dash]').forEach(b => b.addEventListener('click', () => {
     const c = selectedItems().find(it => it.type === 'connector');
     applyStyle({ dash: !(c && c.dash) });
@@ -1658,7 +2005,7 @@
 
   /* ------------------------------------------------------------------ menús */
   function hideMenus() {
-    ['#file-menu', '#palette', '#ctxmenu'].forEach(s => $(s).classList.add('hidden'));
+    ['#file-menu', '#palette', '#ctxmenu', '#tp-menu'].forEach(s => $(s).classList.add('hidden'));
   }
 
   $('#menu-btn').addEventListener('click', e => {
@@ -1694,15 +2041,20 @@
     lastPointer = p;
     const hit = itemAt(w);
     if (hit) {
-      if (!S.sel.has(hit.id)) S.sel = new Set([hit.id]);
+      if (!S.sel.has(hit.id)) S.sel = new Set(groupMembers(hit));
       updateStyleBar();
       invalidate();
       const entries = [];
       if (hit.type === 'shape') entries.push(['Editar texto', 'Enter', () => startEditing(hit, true)], '-');
+      if (hit.type === 'connector') {
+        entries.push([hasLabel(hit) ? 'Editar texto de la flecha' : 'Agregar texto a la flecha', 'Doble clic', () => startEditing(hit, true)], '-');
+      }
       entries.push(
         ['Copiar', 'Ctrl+C', () => copySelection(null)],
         ['Cortar', 'Ctrl+X', () => { if (copySelection(null)) deleteSelected(); }],
         ['Duplicar', 'Ctrl+D', duplicate], '-',
+        ...(selectionIsGroup() ? [['Desagrupar', 'Ctrl+Shift+G', ungroupSelection]]
+          : S.sel.size > 1 ? [['Agrupar', 'Ctrl+G', groupSelection]] : []),
         ['Traer al frente', 'Ctrl+]', bringToFront],
         ['Enviar al fondo', 'Ctrl+[', sendToBack], '-',
         ['Eliminar', 'Supr', deleteSelected],
@@ -1760,6 +2112,8 @@
     if (mod) {
       const actions = {
         z: () => (e.shiftKey ? redo() : undo()), y: redo, d: duplicate, a: selectAll,
+        g: () => (e.shiftKey ? ungroupSelection() : groupSelection()),
+        b: () => { if (selectedItems().some(it => it.type === 'shape')) toggleBold(); },
         s: () => saveFile(e.shiftKey), o: openFile, e: exportPNG,
         '=': () => zoomCenter(1.25), '+': () => zoomCenter(1.25), '-': () => zoomCenter(0.8),
         '0': () => setZoom(1), '1': fitContent, ']': bringToFront, '[': sendToBack,
@@ -1783,7 +2137,7 @@
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
     if (e.key === 'Enter' || e.key === 'F2') {
       const it = singleSelected();
-      if (it && it.type === 'shape') { e.preventDefault(); startEditing(it, true); }
+      if (canWrite(it)) { e.preventDefault(); startEditing(it, true); }
       return;
     }
     if (e.key === 'Escape') {
@@ -1810,6 +2164,12 @@
 
   /* ------------------------------------------------------------------ inicio */
   window.addEventListener('resize', resizeCanvas);
+  // Al terminar de bajar una tipografía cambian las medidas del texto: se vuelve a acomodar.
+  window.addEventListener('wb-fonts', () => {
+    for (const it of S.items) layoutText(it);
+    if (S.editing) positionEditor();
+    invalidate();
+  });
   document.addEventListener('visibilitychange', () => { if (document.hidden && saveTimer) autosave(); });
   window.addEventListener('pagehide', () => { if (saveTimer) autosave(); });
   window.addEventListener('beforeunload', e => {
