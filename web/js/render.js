@@ -138,12 +138,22 @@ function connectorPath(ctx, g, trimStart = 0, trimEnd = 0) {
     pts[0] = { x: pts[0].x + us.x * trimStart, y: pts[0].y + us.y * trimStart };
     pts[n - 1] = { x: pts[n - 1].x - ue.x * trimEnd, y: pts[n - 1].y - ue.y * trimEnd };
     ctx.moveTo(pts[0].x, pts[0].y);
+    const round = g.round === undefined ? 10 : g.round;
     for (let i = 1; i < n - 1; i++) {
       const a = pts[i - 1], b = pts[i], c = pts[i + 1];
-      const r = Math.min(10, Math.hypot(b.x - a.x, b.y - a.y) / 2, Math.hypot(c.x - b.x, c.y - b.y) / 2);
-      ctx.arcTo(b.x, b.y, c.x, c.y, r);
+      const r = Math.min(round, Math.hypot(b.x - a.x, b.y - a.y) / 2, Math.hypot(c.x - b.x, c.y - b.y) / 2);
+      if (r > 0) ctx.arcTo(b.x, b.y, c.x, c.y, r); else ctx.lineTo(b.x, b.y);
     }
     ctx.lineTo(pts[n - 1].x, pts[n - 1].y);
+    return;
+  }
+  if (g.spline) {
+    const us = connectorTangent(g, 'start'), ue = connectorTangent(g, 'end');
+    ctx.moveTo(g.p1.x + us.x * trimStart, g.p1.y + us.y * trimStart);
+    g.segs.forEach((sg, i) => {
+      const e = i === g.segs.length - 1 ? { x: g.p2.x - ue.x * trimEnd, y: g.p2.y - ue.y * trimEnd } : sg.p2;
+      ctx.bezierCurveTo(sg.c1.x, sg.c1.y, sg.c2.x, sg.c2.y, e.x, e.y);
+    });
     return;
   }
   if (!g.curved) {
@@ -167,6 +177,12 @@ function connectorTangent(g, which) {
     return which === 'end'
       ? unit(p[n - 1].x - p[n - 2].x, p[n - 1].y - p[n - 2].y) || fallback
       : unit(p[1].x - p[0].x, p[1].y - p[0].y) || fallback;
+  }
+  if (g.spline) {
+    const f = g.segs[0], l = g.segs[g.segs.length - 1];
+    return which === 'end'
+      ? unit(l.p2.x - l.c2.x, l.p2.y - l.c2.y) || unit(l.p2.x - l.p1.x, l.p2.y - l.p1.y) || fallback
+      : unit(f.c1.x - f.p1.x, f.c1.y - f.p1.y) || unit(f.p2.x - f.p1.x, f.p2.y - f.p1.y) || fallback;
   }
   if (!g.curved) return fallback;
   if (which === 'end') return unit(g.p2.x - g.c2.x, g.p2.y - g.c2.y) || unit(g.p2.x - g.c1.x, g.p2.y - g.c1.y) || fallback;
@@ -336,9 +352,18 @@ function drawSelection(ctx, items, zoom, byId, showHandles) {
   if (isBox(it)) {
     for (const [, x, y] of handlePoints(it)) drawHandle(ctx, x, y, zoom);
   } else if (it.type === 'connector') {
-    const { p1, p2 } = connectorEnds(it, byId);
-    drawHandle(ctx, p1.x, p1.y, zoom);
-    drawHandle(ctx, p2.x, p2.y, zoom);
+    const g = connectorGeom(it, byId);
+    // Puntitos llenos a mitad de cada tramo: arrastrarlos agrega un waypoint.
+    ctx.fillStyle = SELECTION;
+    for (const leg of g.legs) {
+      const m = polylineMid(leg);
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, 3.5 / zoom, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const q of waypoints(it)) drawHandle(ctx, q.x, q.y, zoom);
+    drawHandle(ctx, g.p1.x, g.p1.y, zoom);
+    drawHandle(ctx, g.p2.x, g.p2.y, zoom);
   }
 }
 

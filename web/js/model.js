@@ -7,6 +7,7 @@
  *              fixed_h (texto libre: la altura la eligió la persona)}
  *   image     {image (clave del recurso), x, y, w, h}
  *   connector {src, dst (ids o null), src_pt, dst_pt ([x, y]), stroke, stroke_width, arrow,
+ *              points ([[x, y], ...]: waypoints, puntos de paso intermedios que se arrastran),
  *              src_anchor, dst_anchor ([u, v] entre 0 y 1: punto del borde donde se engancha
  *              ese extremo; sin anchor, sale del lado que mira al otro extremo),
  *              line ('straight' | 'curved' | 'elbow'), text (etiqueta en el medio de la flecha),
@@ -217,7 +218,7 @@ function anchorFor(it, p, zoom) {
 /* Varias flechas automáticas entre las mismas dos figuras se reparten en «carriles»
  * paralelos para que no queden una encima de la otra. Se calcula una vez por índice. */
 const _lanes = new WeakMap();
-const isLaned = (it, byId) => it.type === 'connector' && it.src && it.dst && it.src !== it.dst
+const isLaned = (it, byId) => it.type === 'connector' && it.src && it.dst && it.src !== it.dst && !waypoints(it).length
   && !validAnchor(it.src_anchor) && !validAnchor(it.dst_anchor) && byId.get(it.src) && byId.get(it.dst);
 
 function laneOffset(c, byId) {
@@ -250,8 +251,31 @@ function laneOffset(c, byId) {
   return lanes.get(c.id) || null;
 }
 
-/* Geometría del conector: extremos y, si es curvo, puntos de control de la curva Bézier. */
+/* Waypoints (puntos de paso) del conector, como puntos {x, y}. */
+function waypoints(c) {
+  return Array.isArray(c.points)
+    ? c.points.filter(q => Array.isArray(q) && q.length === 2 && q.every(v => typeof v === 'number' && isFinite(v)))
+      .map(([x, y]) => ({ x, y }))
+    : [];
+}
+
+function sampleBezier(seg, n) {
+  const pts = [];
+  for (let i = 0; i <= n; i++) pts.push(bezierAt(seg, i / n));
+  return pts;
+}
+
+/* Geometría del conector: extremos y, según la forma, polilínea (`pts`), curva Bézier
+ * (`c1`, `c2`) o curva suave por los waypoints (`segs`). `legs` son los tramos entre
+ * puntos consecutivos (extremos y waypoints): en la mitad de cada uno se dibuja el
+ * puntito que, al arrastrarlo, agrega un waypoint. */
 function connectorGeom(c, byId) {
+  const g = connectorGeomBase(c, byId);
+  if (!g.legs) g.legs = [connectorPoints(g, 16)];
+  return g;
+}
+
+function connectorGeomBase(c, byId) {
   const s = c.src ? byId.get(c.src) : null;
   const d = c.dst ? byId.get(c.dst) : null;
   const sa = s ? validAnchor(c.src_anchor) : null;
@@ -262,13 +286,58 @@ function connectorGeom(c, byId) {
   // Punto de referencia de cada extremo: su enganche, el centro de la figura o el punto suelto.
   const a = s ? (sa ? anchorPoint(s, sa) : from(s)) : { x: c.src_pt[0], y: c.src_pt[1] };
   const b = d ? (da ? anchorPoint(d, da) : from(d)) : { x: c.dst_pt[0], y: c.dst_pt[1] };
+  const wps = waypoints(c);
+  // Con waypoints, cada extremo automático mira hacia el waypoint más cercano.
+  const towardA = wps.length ? wps[0] : b;
+  const towardB = wps.length ? wps[wps.length - 1] : a;
   if (c.line !== 'curved' && c.line !== 'elbow') {
-    return { p1: s && !sa ? edgePoint(s, a, b) : a, p2: d && !da ? edgePoint(d, b, a) : b, curved: false };
+    const p1 = s && !sa ? edgePoint(s, a, towardA) : a;
+    const p2 = d && !da ? edgePoint(d, b, towardB) : b;
+    if (!wps.length) return { p1, p2, curved: false, legs: [[p1, p2]] };
+    const pts = [p1, ...wps, p2];
+    return { p1, p2, pts, elbow: true, round: 0, legs: pts.slice(1).map((q, i) => [pts[i], q]) };
   }
   let p1 = a, p2 = b, n1 = null, n2 = null;
-  if (s) ({ p: p1, n: n1 } = sa ? { p: a, n: anchorNormal(sa) } : sideAnchor(s, b, a));
-  if (d) ({ p: p2, n: n2 } = da ? { p: b, n: anchorNormal(da) } : sideAnchor(d, a, b));
-  if (c.line === 'elbow') return { p1, p2, pts: elbowRoute(p1, n1, p2, n2), elbow: true };
+  if (s) ({ p: p1, n: n1 } = sa ? { p: a, n: anchorNormal(sa) } : sideAnchor(s, towardA, a));
+  if (d) ({ p: p2, n: n2 } = da ? { p: b, n: anchorNormal(da) } : sideAnchor(d, towardB, b));
+  if (c.line === 'elbow') {
+    if (!wps.length) {
+      const pts = elbowRoute(p1, n1, p2, n2);
+      return { p1, p2, pts, elbow: true, legs: [pts] };
+    }
+    // En ángulo recto pasando por cada waypoint.
+    const nodes = [p1, ...wps, p2], last = nodes.length - 2;
+    // Cada tramo sale girando respecto del anterior, para no volver por la misma línea.
+    const legs = [];
+    for (let i = 0; i + 1 < nodes.length; i++) {
+      const a0 = nodes[i], b0 = nodes[i + 1];
+      let out = n1;
+      if (i > 0) {
+        const prev = legs[i - 1], u = prev[prev.length - 2], v = prev[prev.length - 1];
+        out = Math.abs(v.x - u.x) < 0.5
+          ? { x: Math.sign(b0.x - a0.x) || 1, y: 0 }
+          : { x: 0, y: Math.sign(b0.y - a0.y) || 1 };
+      }
+      legs.push(elbowRoute(a0, out, b0, i === last ? n2 : null));
+    }
+    const pts = legs.reduce((acc, leg) => acc.concat(acc.length ? leg.slice(1) : leg), []);
+    return { p1, p2, pts, elbow: true, legs };
+  }
+  if (wps.length) {
+    // Curva suave (Catmull-Rom) que pasa por todos los waypoints.
+    const P = [p1, ...wps, p2];
+    const segs = [];
+    for (let i = 0; i + 1 < P.length; i++) {
+      const A = P[i], B = P[i + 1], prev = P[i - 1], next = P[i + 2];
+      const k = clamp(Math.hypot(B.x - A.x, B.y - A.y) * 0.4, 12, 200);
+      const c1 = prev ? { x: A.x + (B.x - prev.x) / 6, y: A.y + (B.y - prev.y) / 6 }
+        : n1 ? { x: A.x + n1.x * k, y: A.y + n1.y * k } : { x: A.x + (B.x - A.x) / 3, y: A.y + (B.y - A.y) / 3 };
+      const c2 = next ? { x: B.x - (next.x - A.x) / 6, y: B.y - (next.y - A.y) / 6 }
+        : n2 ? { x: B.x + n2.x * k, y: B.y + n2.y * k } : { x: B.x - (B.x - A.x) / 3, y: B.y - (B.y - A.y) / 3 };
+      segs.push({ p1: A, c1, c2, p2: B });
+    }
+    return { p1, p2, segs, spline: true, legs: segs.map(sg => sampleBezier(sg, 16)) };
+  }
   const k = clamp(Math.hypot(p2.x - p1.x, p2.y - p1.y) * 0.45, 24, 240);
   const c1 = n1 ? { x: p1.x + n1.x * k, y: p1.y + n1.y * k } : { ...p1 };
   const c2 = n2 ? { x: p2.x + n2.x * k, y: p2.y + n2.y * k } : { ...p2 };
@@ -334,10 +403,30 @@ function bezierAt(g, t) {
 /* Puntos a lo largo del conector (polilínea) para hit-testing y límites. */
 function connectorPoints(g, n = 28) {
   if (g.elbow) return g.pts;
+  if (g.spline) {
+    const per = Math.max(6, Math.ceil(n / g.segs.length));
+    return g.segs.reduce((acc, sg) => acc.concat(sampleBezier(sg, per).slice(acc.length ? 1 : 0)), []);
+  }
   if (!g.curved) return [g.p1, g.p2];
   const pts = [];
   for (let i = 0; i <= n; i++) pts.push(bezierAt(g, i / n));
   return pts;
+}
+
+/* Punto que está a mitad de camino a lo largo de una polilínea. */
+function polylineMid(pts) {
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  let acc = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    if (acc + seg >= total / 2 && seg > 0) {
+      const t = (total / 2 - acc) / seg;
+      return { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t };
+    }
+    acc += seg;
+  }
+  return pts[0];
 }
 
 function penExtent(p) {
@@ -569,6 +658,7 @@ function toDictBase(it, z, byId) {
       return {
         type: 'connector', id: it.id, src: it.src, dst: it.dst,
         src_pt: [r2(p1.x), r2(p1.y)], dst_pt: [r2(p2.x), r2(p2.y)], z,
+        ...(waypoints(it).length ? { points: waypoints(it).map(q => [r2(q.x), r2(q.y)]) } : {}),
         ...(it.src && validAnchor(it.src_anchor) ? { src_anchor: validAnchor(it.src_anchor).map(v => Math.round(v * 1e4) / 1e4) } : {}),
         ...(it.dst && validAnchor(it.dst_anchor) ? { dst_anchor: validAnchor(it.dst_anchor).map(v => Math.round(v * 1e4) / 1e4) } : {}),
         stroke: it.stroke, stroke_width: it.stroke_width, arrow: it.arrow, line: it.line, dash: !!it.dash,
@@ -628,6 +718,10 @@ function fromDictBase(d) {
         text: String(d.text || ''), font_size: num(d.font_size, 14), text_color: d.text_color || '#ff1a1a1a',
         bold: !!d.bold, font_family: fontDef(d.font_family).id,
       };
+      if (Array.isArray(d.points)) {
+        const wps = waypoints(d);
+        if (wps.length) c.points = wps.map(q => [q.x, q.y]);
+      }
       if (validAnchor(d.src_anchor)) c.src_anchor = validAnchor(d.src_anchor);
       if (validAnchor(d.dst_anchor)) c.dst_anchor = validAnchor(d.dst_anchor);
       layoutText(c);

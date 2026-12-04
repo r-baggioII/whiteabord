@@ -190,6 +190,11 @@
     const candidates = [
       { x: s.x - w / 2, y: s.y - h - gap }, { x: s.x - w / 2, y: s.y + gap },
       { x: s.x + gap, y: s.y - h / 2 }, { x: s.x - w - gap, y: s.y - h / 2 },
+      // Si alrededor del medio no hay lugar: arriba o abajo de toda la flecha.
+      ...(() => {
+        const b = itemBounds(c, byId), a = toScreen(b.x, b.y), z = toScreen(b.x + b.w, b.y + b.h);
+        return [{ x: s.x - w / 2, y: a.y - h - 12 }, { x: s.x - w / 2, y: z.y + 12 }];
+      })(),
     ].map(fit);
     // El texto de la flecha no se tapa nunca; las figuras unidas, si se puede.
     let label = null;
@@ -197,7 +202,14 @@
       const lr = labelRect(c, byId), la = toScreen(lr.x, lr.y);
       label = { x: la.x - 4, y: la.y - 4, w: lr.w * S.zoom + 8, h: lr.h * S.zoom + 8 };
     }
-    const free = r => !label || !rectsIntersect(label, r);
+    // Tampoco los waypoints ni los puntitos para agregar más (si no, no se podrían agarrar).
+    const g = connectorGeom(c, byId);
+    const spots = [...waypoints(c), ...g.legs.map(polylineMid)].map(q => {
+      const sp = toScreen(q.x, q.y);
+      return { x: sp.x - 10, y: sp.y - 10, w: 20, h: 20 };
+    });
+    if (label) spots.push(label);
+    const free = r => !spots.some(k => rectsIntersect(k, r));
     const best = candidates.find(r => free(r) && !avoid.some(a => rectsIntersect(a, r)))
       || candidates.find(free) || candidates[0];
     pop.style.left = `${best.x}px`;
@@ -908,6 +920,29 @@
     return null;
   }
 
+  /* Waypoints de la flecha seleccionada: el círculo de un waypoint ya puesto ({index}) o el
+   * puntito a mitad de un tramo ({insert}: posición donde se agregaría uno nuevo). */
+  function waypointAt(c, p) {
+    const lim = HANDLE_PX / 2 + 4;
+    const near = q => { const sp = toScreen(q.x, q.y); return Math.hypot(sp.x - p.x, sp.y - p.y) <= lim; };
+    const wps = waypoints(c);
+    for (let i = 0; i < wps.length; i++) if (near(wps[i])) return { index: i };
+    const legs = connectorGeom(c, indexMap()).legs;
+    for (let i = 0; i < legs.length; i++) {
+      const m = polylineMid(legs[i]);
+      if (near(m)) return { insert: i, at: m };
+    }
+    return null;
+  }
+
+  const shiftPoints = (c, dx, dy) => { if (c.points) c.points = c.points.map(([x, y]) => [x + dx, y + dy]); };
+
+  function straighten(c) {
+    delete c.points;
+    commit();
+    invalidate();
+  }
+
   /* ------------------------------------------------------------------ edición de texto */
   const canWrite = it => !!it && (it.type === 'shape' || it.type === 'connector');
 
@@ -1114,6 +1149,22 @@
     if (single && single.type === 'connector') {
       const end = endpointAt(single, p);
       if (end) { drag = { mode: 'endpoint', item: single, end }; return; }
+      const wp = waypointAt(single, p);
+      if (wp) {
+        const now = performance.now();
+        const again = lastDown.id === single.id && now - lastDown.t < 450 && Math.hypot(p.x - lastDown.x, p.y - lastDown.y) < 6;
+        lastDown = { t: now, x: p.x, y: p.y, id: single.id };
+        if (again && wp.index !== undefined) {
+          // Doble clic en un waypoint: se borra y la flecha vuelve a ir derecho por ahí.
+          single.points.splice(wp.index, 1);
+          if (!single.points.length) delete single.points;
+          commit();
+          return;
+        }
+        if (again) { drag = { mode: 'dbledit', item: single }; return; }   // doble clic en el medio: escribir
+        drag = { mode: 'waypoint', item: single, start: p, ...wp };
+        return;
+      }
     }
     const edge = edgeAt(w);
     if (edge) {
@@ -1142,7 +1193,7 @@
       const orig = new Map();
       for (const it of selectedItems()) {
         orig.set(it.id, it.type === 'connector'
-          ? { sp: it.src_pt.slice(), dp: it.dst_pt.slice() }
+          ? { sp: it.src_pt.slice(), dp: it.dst_pt.slice(), pts: it.points ? it.points.map(q => q.slice()) : null }
           : { x: it.x, y: it.y });
       }
       drag = { mode: 'move', start: w, orig };
@@ -1203,6 +1254,7 @@
           if (it.type === 'connector') {
             it.src_pt = [o.sp[0] + dx, o.sp[1] + dy];
             it.dst_pt = [o.dp[0] + dx, o.dp[1] + dy];
+            if (o.pts) it.points = o.pts.map(([x, y]) => [x + dx, y + dy]);
           } else {
             it.x = o.x + dx;
             it.y = o.y + dy;
@@ -1216,6 +1268,19 @@
         doResize(d, w, e.shiftKey);
         syncTransient();
         break;
+      case 'waypoint': {
+        const c = d.item;
+        if (d.index === undefined) {
+          // Puntito de un tramo: el waypoint nuevo se crea recién cuando el mouse se mueve.
+          if (Math.hypot(p.x - d.start.x, p.y - d.start.y) < 3) break;
+          c.points = (c.points || []).slice();
+          c.points.splice(d.insert, 0, [w.x, w.y]);
+          d.index = d.insert;
+        }
+        c.points[d.index] = [w.x, w.y];
+        syncTransient();
+        break;
+      }
       case 'marquee': {
         d.cur = w;
         const r = normRect(d.start, w);
@@ -1352,6 +1417,7 @@
       if (dotHover >= 0) cursor = 'crosshair';
       else if (h) cursor = CURSORS[h];
       else if (single && single.type === 'connector' && endpointAt(single, p)) cursor = 'crosshair';
+      else if (single && single.type === 'connector' && waypointAt(single, p)) cursor = 'move';
       else {
         const edge = edgeAt(w);
         if (edge) { cursor = 'crosshair'; anchorMark = edge.pt; }
@@ -1465,6 +1531,7 @@
       if (it.type === 'connector') {
         it.src_pt = [it.src_pt[0] + dx, it.src_pt[1] + dy];
         it.dst_pt = [it.dst_pt[0] + dx, it.dst_pt[1] + dy];
+        shiftPoints(it, dx, dy);
       } else {
         it.x += dx;
         it.y += dy;
@@ -1523,6 +1590,7 @@
       c.dst = idmap[d.dst] || null;
       c.src_pt = [c.src_pt[0] + offset, c.src_pt[1] + offset];
       c.dst_pt = [c.dst_pt[0] + offset, c.dst_pt[1] + offset];
+      shiftPoints(c, offset, offset);
       created.push(c);
     }
     if (!created.length) return;
@@ -2047,7 +2115,9 @@
       const entries = [];
       if (hit.type === 'shape') entries.push(['Editar texto', 'Enter', () => startEditing(hit, true)], '-');
       if (hit.type === 'connector') {
-        entries.push([hasLabel(hit) ? 'Editar texto de la flecha' : 'Agregar texto a la flecha', 'Doble clic', () => startEditing(hit, true)], '-');
+        entries.push([hasLabel(hit) ? 'Editar texto de la flecha' : 'Agregar texto a la flecha', 'Doble clic', () => startEditing(hit, true)]);
+        if (waypoints(hit).length) entries.push(['Quitar los puntos de quiebre', '', () => straighten(hit)]);
+        entries.push('-');
       }
       entries.push(
         ['Copiar', 'Ctrl+C', () => copySelection(null)],

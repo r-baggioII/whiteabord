@@ -87,6 +87,7 @@ const ICON_LIBRARY = [
       { id: 'ai-guardrails', label: 'Guardrails', d: `${SHIELD}M8.5 12l2.5 2.5 4.5-5` },
       { id: 'ai-eval', label: 'Evaluation', d: 'M4 5h16v14H4zM7.5 15v-3M11 15V9M14.5 15v-4.5M18 15V8' },
       { id: 'ai-memory', label: 'Memory', d: `M12 4c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3zM4 7v10c0 1.7 3.6 3 8 3M20 7v3${circ(17, 17, 3.2)}M17 15.3V17l1.2 1` },
+      { id: 'ai-skill', label: 'Agent skill', d: `M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z${SPARK(12, 13.5, 4.2)}` },
       { id: 'ai-sparkle', label: 'AI', d: `${SPARK(10, 13, 7)}${SPARK(18.5, 5.5, 2.8)}` },
     ],
   },
@@ -129,8 +130,24 @@ const ICON_LIBRARY = [
     ],
   },
   {
+    id: 'github', name: 'GitHub', color: '#ff24292f',
+    icons: [
+      { id: 'gh-repo', label: 'Repository', d: 'M5 19V5a2 2 0 0 1 2-2h12v14H7a2 2 0 0 0-2 2zM5 19a2 2 0 0 0 2 2h2M15 21h4v-4M9.5 17v5l1.75-1.2L13 22v-5M9 7.5h6' },
+      { id: 'gh-pr', label: 'Pull request', d: `${circ(6, 5, 2)}${circ(6, 19, 2)}${circ(18, 19, 2)}M6 7v10M18 17V9a3 3 0 0 0-3-3h-4M13.5 3.5L11 6l2.5 2.5` },
+      { id: 'gh-merge', label: 'Merge', d: `${circ(6, 5, 2)}${circ(6, 19, 2)}${circ(18, 12, 2)}M6 7v10M6 7a5 5 0 0 0 5 5h5` },
+      { id: 'gh-branch', label: 'Branch', d: `${circ(6, 5, 2)}${circ(6, 19, 2)}${circ(18, 7, 2)}M6 7v10M18 9c0 5-12 3-12 8` },
+      { id: 'gh-commit', label: 'Commit', d: `${circ(12, 12, 3.5)}M2 12h6.5M15.5 12H22` },
+      { id: 'gh-fork', label: 'Fork', d: `${circ(6, 5, 2)}${circ(18, 5, 2)}${circ(12, 19, 2)}M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7M12 12v5` },
+      { id: 'gh-issue', label: 'Issue', d: `${circ(12, 12, 9)}${circ(12, 12, 1.6)}` },
+      { id: 'gh-actions', label: 'Actions / Workflow', d: `${circ(12, 12, 9)}M10 8.5v7l5.5-3.5z` },
+      { id: 'gh-release', label: 'Release / Tag', d: `M3 3h8l10 10-8 8L3 11z${circ(7.5, 7.5, 1.5)}` },
+      { id: 'gh-org', label: 'Organization', d: 'M4 21V5l8-2v18M12 8h8v13M2 21h20M7 8h2M7 12h2M7 16h2M15 12h2M15 16h2' },
+    ],
+  },
+  {
     id: 'dev', name: 'Desarrollo de software', color: '#ff4a5368',
     icons: [
+      { id: 'dev-developer', label: 'Developer', d: `${circ(12, 5.5, 3)}M6.5 13c.8-2.2 3-3.4 5.5-3.4s4.7 1.2 5.5 3.4M4 13h16v6H4zM2 21h20M10.5 14.5L9 16l1.5 1.5M13.5 14.5L15 16l-1.5 1.5` },
       { id: 'dev-api', label: 'API', d: 'M8 4c-2 0-3 1-3 3v2c0 1.5-.8 2.5-2 3 1.2.5 2 1.5 2 3v2c0 2 1 3 3 3M16 4c2 0 3 1 3 3v2c0 1.5.8 2.5 2 3-1.2.5-2 1.5-2 3v2c0 2-1 3-3 3' },
       { id: 'dev-code', label: 'Code', d: 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16' },
       { id: 'dev-terminal', label: 'Terminal / CLI', d: 'M3 5h18v14H3zM7 9.5l3 2.5-3 2.5M12.5 15H17' },
