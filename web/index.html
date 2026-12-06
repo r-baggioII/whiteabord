@@ -338,10 +338,13 @@
     <div class="home-user" id="home-user"></div>
     <button class="ghost" id="signout-btn">Cerrar sesión</button>
   </header>
-  <main class="home-main">
+  <main class="home-main" id="boards-main">
     <div class="home-title-row">
       <h1>Mis tableros</h1>
-      <button class="primary" id="new-board-btn">+ Nuevo tablero</button>
+      <div class="title-actions">
+        <a class="ghost trash-link" href="#/papelera" id="trash-link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3"/></svg>Papelera<span class="count hidden" id="trash-count"></span></a>
+        <button class="primary" id="new-board-btn">+ Nuevo tablero</button>
+      </div>
     </div>
     <div id="board-grid" class="board-grid"></div>
     <section id="shared-section" class="hidden">
@@ -349,6 +352,30 @@
       <div id="shared-grid" class="board-grid"></div>
     </section>
   </main>
+  <main class="home-main hidden" id="trash-main">
+    <a class="back-link" href="#/">← Mis tableros</a>
+    <div class="home-title-row">
+      <h1>Papelera</h1>
+      <button class="ghost danger-ghost" id="empty-trash-btn">Vaciar papelera</button>
+    </div>
+    <p class="trash-note">Los tableros que eliminás quedan acá 30 días: mientras tanto podés restaurarlos y vuelven tal como estaban, con las mismas personas invitadas. Después se eliminan definitivamente.</p>
+    <div id="trash-grid" class="board-grid"></div>
+  </main>
+</div>
+
+<dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-body"></p>
+  <form method="dialog" class="confirm-foot">
+    <button value="cancel" class="ghost" id="confirm-cancel">Cancelar</button>
+    <button value="ok" class="primary" id="confirm-ok">Aceptar</button>
+  </form>
+</dialog>
+
+<div id="snackbar" class="snackbar hidden" role="status" aria-live="polite">
+  <span id="snackbar-text"></span>
+  <span id="snackbar-actions"></span>
+  <button class="snackbar-close" id="snackbar-close" aria-label="Cerrar aviso" title="Cerrar">×</button>
 </div>
 
 <dialog id="share-dialog" class="share-dialog">

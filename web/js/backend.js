@@ -12,6 +12,11 @@ function colorFor(id) {
   for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return USER_COLORS[h % USER_COLORS.length];
 }
+/* Días que un tablero pasa en la papelera antes de borrarse del todo (el mismo
+ * plazo está en supabase/schema.sql, función trash_expired). */
+const TRASH_DAYS = 30;
+const DAY_MS = 86400000;
+const trashExpiresAt = deletedAt => new Date(deletedAt).getTime() + TRASH_DAYS * DAY_MS;
 const normEmail = e => String(e || '').trim().toLowerCase();
 const displayName = (name, email) => (name && name.trim()) || String(email || '').split('@')[0];
 
@@ -46,6 +51,7 @@ const SUPABASE_ERRORS = [
   [/should be different from the old/i, 'La contraseña nueva tiene que ser distinta de la anterior.'],
   [/auth session missing|invalid or has expired|otp_expired|link.*expired/i, 'El link del email venció o ya se usó. Pedí uno nuevo.'],
   [/only request this after|security purposes/i, 'Ya te mandamos un email hace poco. Esperá un minuto y probá de nuevo.'],
+  [/deleted_at|purge_trash/i, 'Falta actualizar la base de datos: ejecutá de nuevo supabase/schema.sql en el SQL Editor de Supabase.'],
 ];
 function translateError(msg) {
   for (const [re, text] of SUPABASE_ERRORS) if (re.test(msg)) return text;
@@ -149,9 +155,36 @@ class SupabaseBackend {
 
   async listBoards() {
     const { data, error } = await this.sb.from('boards')
-      .select('id,title,owner_id,owner_email,updated_at').order('updated_at', { ascending: false });
+      .select('id,title,owner_id,owner_email,updated_at').is('deleted_at', null)
+      .order('updated_at', { ascending: false });
     this._check(error);
     return data.map(b => ({ ...b, role: this._role(b) }));
+  }
+
+  /* Papelera: solo los tableros propios (los permisos de la base ya esconden los
+   * vencidos). Antes borra del todo los que cumplieron el plazo. */
+  async listTrash() {
+    await this.sb.rpc('purge_trash').then(({ error }) => error && console.warn(error.message));
+    const { data, error } = await this.sb.from('boards')
+      .select('id,title,owner_id,owner_email,updated_at,deleted_at')
+      .eq('owner_id', this.user.id).not('deleted_at', 'is', null)
+      .order('deleted_at', { ascending: false });
+    this._check(error);
+    return data.map(b => ({ ...b, role: 'owner' }));
+  }
+
+  // La hora la pone la base (ver boards_before_write).
+  async trashBoard(id) {
+    const { data, error } = await this.sb.from('boards')
+      .update({ deleted_at: new Date().toISOString() }).eq('id', id).select('id');
+    this._check(error);
+    if (!data.length) throw new Error('Solo quien creó el tablero puede eliminarlo.');
+  }
+
+  async restoreBoard(id) {
+    const { data, error } = await this.sb.from('boards').update({ deleted_at: null }).eq('id', id).select('id');
+    this._check(error);
+    if (!data.length) throw new Error('El tablero ya no está en la papelera.');
   }
 
   async createBoard(title, data) {
@@ -392,10 +425,15 @@ class LocalBackend {
 
   _boards() { return this._get('boards', []); }
   _members(id) { return this._get(`members:${id}`, []); }
-  _canAccess(b) { return b.owner_id === this.user.id || this._members(b.id).some(m => m.email === this.user.email); }
+  // Igual que en Supabase: en la papelera solo lo ve el dueño, y vencido nadie.
+  _canAccess(b) {
+    if (b.deleted_at && Date.now() >= trashExpiresAt(b.deleted_at)) return false;
+    if (b.owner_id === this.user.id) return true;
+    return !b.deleted_at && this._members(b.id).some(m => m.email === this.user.email);
+  }
   _meta(b) {
-    const { id, title, owner_id, owner_email, updated_at } = b;
-    return { id, title, owner_id, owner_email, updated_at, role: owner_id === this.user.id ? 'owner' : 'editor' };
+    const { id, title, owner_id, owner_email, updated_at, deleted_at = null } = b;
+    return { id, title, owner_id, owner_email, updated_at, deleted_at, role: owner_id === this.user.id ? 'owner' : 'editor' };
   }
   _find(id, ownerOnly = false) {
     const b = this._boards().find(x => x.id === id);
@@ -405,9 +443,33 @@ class LocalBackend {
   }
 
   async listBoards() {
-    return this._boards().filter(b => this._canAccess(b))
+    return this._boards().filter(b => !b.deleted_at && this._canAccess(b))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(b => this._meta(b));
   }
+
+  async listTrash() {
+    this._purgeTrash();
+    return this._boards().filter(b => b.deleted_at && b.owner_id === this.user.id)
+      .sort((a, b) => b.deleted_at.localeCompare(a.deleted_at)).map(b => this._meta(b));
+  }
+
+  _purgeTrash() {
+    const now = Date.now();
+    for (const b of this._boards()) if (b.deleted_at && now >= trashExpiresAt(b.deleted_at)) this._remove(b.id);
+  }
+
+  _setDeleted(id, deleted) {
+    this._find(id, true);
+    const boards = this._boards();
+    const b = boards.find(x => x.id === id);
+    if (deleted && b.deleted_at) return;
+    b.deleted_at = deleted ? new Date().toISOString() : null;
+    this._set('boards', boards);
+  }
+
+  async trashBoard(id) { this._setDeleted(id, true); }
+
+  async restoreBoard(id) { this._setDeleted(id, false); }
 
   async createBoard(title, data) {
     const now = new Date().toISOString();
@@ -435,6 +497,10 @@ class LocalBackend {
 
   async deleteBoard(id) {
     this._find(id, true);
+    this._remove(id);
+  }
+
+  _remove(id) {
     this._set('boards', this._boards().filter(x => x.id !== id));
     localStorage.removeItem(`wb:board:${id}`);
     localStorage.removeItem(`wb:members:${id}`);

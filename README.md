@@ -24,7 +24,7 @@ Pizarra infinita inspirada en Miro. Hay dos versiones con las mismas funciones y
 ### Publicar en Vercel con Supabase
 
 1. **Supabase.** Creá un proyecto en [supabase.com](https://supabase.com).
-2. **Base de datos.** En *SQL Editor → New query*, pegá el contenido de [`supabase/schema.sql`](supabase/schema.sql) y tocá *Run*. Crea las tablas, los permisos (cada persona ve solo sus tableros y los compartidos con ella) y la autorización del tiempo real.
+2. **Base de datos.** En *SQL Editor → New query*, pegá el contenido de [`supabase/schema.sql`](supabase/schema.sql) y tocá *Run*. Crea las tablas, los permisos (cada persona ve solo sus tableros y los compartidos con ella) y la autorización del tiempo real. Si actualizás la app, volvé a ejecutarlo: no borra datos y agrega lo nuevo (por ejemplo, la papelera).
 3. **Confirmación de email.** En *Authentication → Sign In / Providers → Email*:
    - Para probar rápido, desactivá *Confirm email*: así se entra apenas te registrás.
    - Si la dejás activada, en *Authentication → URL Configuration* poné la dirección de tu app de Vercel como *Site URL*, para que el link del email vuelva a la app.

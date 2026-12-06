@@ -1,6 +1,6 @@
 'use strict';
-/* Sesión: login y registro, lista de tableros, compartir y conexión en tiempo real.
- * Rutas: #/login · #/ (mis tableros) · #/b/<id> (un tablero). */
+/* Sesión: login y registro, lista de tableros, papelera, compartir y conexión en tiempo real.
+ * Rutas: #/login · #/ (mis tableros) · #/papelera · #/b/<id> (un tablero). */
 (() => {
   const $ = s => document.querySelector(s);
   const app = window.WB;
@@ -50,7 +50,10 @@
     }
     const m = location.hash.match(/^#\/b\/([\w-]+)/);
     if (m) await enterBoard(m[1]);
-    else {
+    else if (location.hash === '#/papelera') {
+      await leaveBoard();
+      await showTrash();
+    } else {
       if (location.hash !== '#/') history.replaceState(null, '', '#/');
       await leaveBoard();
       await showHome();
@@ -217,12 +220,64 @@
     route();
   }
 
+  /* ------------------------------------------------------------------ avisos propios */
+  /* Pregunta con un diálogo de la app (en lugar de confirm()). Devuelve true si se
+   * acepta. Con danger, el botón es rojo y el foco arranca en «Cancelar». */
+  function ask({ title, body, ok = 'Aceptar', danger = false }) {
+    const d = $('#confirm-dialog');
+    $('#confirm-title').textContent = title;
+    $('#confirm-body').textContent = body;
+    $('#confirm-ok').textContent = ok;
+    $('#confirm-ok').classList.toggle('danger', danger);
+    d.returnValue = '';
+    d.showModal();
+    $(danger ? '#confirm-cancel' : '#confirm-ok').focus();
+    return new Promise(resolve => d.addEventListener('close', () => resolve(d.returnValue === 'ok'), { once: true }));
+  }
+
+  /* Aviso abajo con acciones (por ejemplo «Deshacer»). Se va solo a los 8 s,
+   * salvo con el mouse o el foco encima. */
+  let snackTimer = null;
+  function snackbar(text, actions = []) {
+    const el = $('#snackbar');
+    $('#snackbar-text').textContent = text;
+    $('#snackbar-text').title = text;
+    const box = $('#snackbar-actions');
+    box.innerHTML = '';
+    for (const a of actions) {
+      const b = document.createElement('button');
+      b.textContent = a.label;
+      b.addEventListener('click', () => { hideSnackbar(); a.run(); });
+      box.appendChild(b);
+    }
+    el.classList.remove('hidden');
+    armSnackbar();
+  }
+  function armSnackbar() {
+    clearTimeout(snackTimer);
+    snackTimer = setTimeout(hideSnackbar, 8000);
+  }
+  function hideSnackbar() {
+    clearTimeout(snackTimer);
+    $('#snackbar').classList.add('hidden');
+  }
+  $('#snackbar-close').addEventListener('click', hideSnackbar);
+  $('#snackbar').addEventListener('mouseenter', () => clearTimeout(snackTimer));
+  $('#snackbar').addEventListener('focusin', () => clearTimeout(snackTimer));
+  $('#snackbar').addEventListener('mouseleave', armSnackbar);
+
   /* ------------------------------------------------------------------ mis tableros */
-  async function showHome() {
+  function homeChrome(view) {
     show('#home-screen');
-    document.title = 'Mis tableros — WhiteBoard';
     $('#home-user').innerHTML = `${avatar(user)}<span><b>${esc(user.name)}</b><small>${esc(user.email)}</small></span>`;
     $('#home-mode').classList.toggle('hidden', backend.mode !== 'local');
+    $('#boards-main').classList.toggle('hidden', view !== 'boards');
+    $('#trash-main').classList.toggle('hidden', view !== 'trash');
+  }
+
+  async function showHome() {
+    homeChrome('boards');
+    document.title = 'Mis tableros — WhiteBoard';
     $('#board-grid').innerHTML = '<div class="grid-empty">Cargando…</div>';
     $('#shared-grid').innerHTML = '';
     let boards;
@@ -239,7 +294,118 @@
       + mine.map(cardHtml).join('');
     $('#shared-section').classList.toggle('hidden', !shared.length);
     $('#shared-grid').innerHTML = shared.map(cardHtml).join('');
+    updateTrashCount();
   }
+
+  async function updateTrashCount() {
+    const n = await backend.listTrash().then(list => list.length, () => 0);
+    $('#trash-count').textContent = n;
+    $('#trash-count').classList.toggle('hidden', !n);
+    $('#trash-link').title = n ? `${n} ${n === 1 ? 'tablero' : 'tableros'} en la papelera` : 'La papelera está vacía';
+  }
+
+  async function moveToTrash(id, title) {
+    const ok = await ask({
+      title: `¿Eliminar «${title}»?`,
+      body: `Va a la papelera y deja de estar disponible para las personas con acceso. Podés restaurarlo desde la papelera durante ${TRASH_DAYS} días; después se elimina definitivamente.`,
+      ok: 'Mover a la papelera',
+    });
+    if (!ok) return;
+    await backend.trashBoard(id);
+    await route();
+    snackbar(`«${title}» se movió a la papelera.`, [
+      { label: 'Deshacer', run: () => restore(id, title) },
+      { label: 'Ver papelera', run: () => go('#/papelera') },
+    ]);
+  }
+
+  async function restore(id, title) {
+    try {
+      await backend.restoreBoard(id);
+      await route();
+      snackbar(`«${title}» volvió a tus tableros.`, [{ label: 'Abrir', run: () => go(`#/b/${id}`) }]);
+    } catch (err) {
+      app.toast(err.message);
+    }
+  }
+
+  /* ------------------------------------------------------------------ papelera */
+  function daysLeft(b) {
+    return Math.max(0, Math.ceil((trashExpiresAt(b.deleted_at) - Date.now()) / DAY_MS));
+  }
+
+  function trashCardHtml(b) {
+    const left = daysLeft(b);
+    const when = left <= 1 ? 'Se elimina en menos de un día' : `Se elimina en ${left} días`;
+    return `<div class="board-card trash-card" data-id="${esc(b.id)}">
+      <div class="card-thumb" style="--c:${colorFor(b.id)}"><span>${esc(initials(b.title))}</span></div>
+      <div class="card-body">
+        <div class="card-title">${esc(b.title || 'Sin título')}</div>
+        <div class="card-meta${left <= 3 ? ' soon' : ''}" title="Eliminado el ${esc(new Date(b.deleted_at).toLocaleString())}">${when}</div>
+      </div>
+      <div class="trash-actions">
+        <button class="restore-btn" data-trash="restore">Restaurar</button>
+        <button class="icon-btn" data-trash="purge" title="Eliminar definitivamente" aria-label="Eliminar definitivamente"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3"/></svg></button>
+      </div>
+    </div>`;
+  }
+
+  let trashList = [];
+  async function showTrash() {
+    homeChrome('trash');
+    document.title = 'Papelera — WhiteBoard';
+    $('#trash-grid').innerHTML = '<div class="grid-empty">Cargando…</div>';
+    $('#empty-trash-btn').classList.add('hidden');
+    try {
+      trashList = await backend.listTrash();
+    } catch (err) {
+      $('#trash-grid').innerHTML = `<div class="grid-empty">No se pudo cargar la papelera: ${esc(err.message)}</div>`;
+      return;
+    }
+    $('#empty-trash-btn').classList.toggle('hidden', !trashList.length);
+    $('#trash-grid').innerHTML = trashList.length
+      ? trashList.map(trashCardHtml).join('')
+      : '<div class="grid-empty">La papelera está vacía.</div>';
+  }
+
+  $('#trash-main').addEventListener('click', async e => {
+    try {
+      if (e.target.closest('#empty-trash-btn')) {
+        const n = trashList.length;
+        const ok = await ask({
+          title: '¿Vaciar la papelera?',
+          body: `Se van a eliminar definitivamente ${n === 1 ? 'el tablero' : `los ${n} tableros`} de la papelera, para vos y para todas las personas que tenían acceso. Esto no se puede deshacer.`,
+          ok: 'Vaciar papelera', danger: true,
+        });
+        if (!ok) return;
+        for (const b of trashList) await backend.deleteBoard(b.id);
+        await route();
+        snackbar('La papelera quedó vacía.');
+        return;
+      }
+      const act = e.target.closest('[data-trash]');
+      if (!act) return;
+      const card = act.closest('.board-card[data-id]');
+      const id = card.dataset.id;
+      const title = card.querySelector('.card-title').textContent;
+      if (act.dataset.trash === 'restore') {
+        await restore(id, title);
+      } else if (act.dataset.trash === 'purge') {
+        const ok = await ask({
+          title: `¿Eliminar «${title}» definitivamente?`,
+          body: 'Se borra para vos y para todas las personas que tenían acceso. Esto no se puede deshacer.',
+          ok: 'Eliminar definitivamente', danger: true,
+        });
+        if (!ok) return;
+        await backend.deleteBoard(id);
+        await route();
+        snackbar(`«${title}» se eliminó definitivamente.`);
+      }
+    } catch (err) {
+      app.toast(err.message);
+      route();
+    }
+  });
 
   function cardHtml(b) {
     const owner = b.role === 'owner';
@@ -282,6 +448,7 @@
   $('#home-screen').addEventListener('click', async e => {
     if (e.target.closest('#new-card, #new-board-btn')) { createAndOpen(); return; }
     if (e.target.closest('#signout-btn')) { signOut(); return; }
+    if (e.target.closest('#trash-main')) return; // la papelera tiene su propio manejador
     const card = e.target.closest('.board-card[data-id]');
     if (!card) return;
     const id = card.dataset.id;
@@ -294,10 +461,15 @@
         if (t == null || !t.trim()) return;
         await backend.saveBoard(id, { title: t.trim() });
       } else if (act.dataset.act === 'delete') {
-        if (!confirm(`¿Eliminar «${title}»? Se borra para todas las personas con acceso y no se puede deshacer.`)) return;
-        await backend.deleteBoard(id);
+        await moveToTrash(id, title);
+        return;
       } else if (act.dataset.act === 'leave') {
-        if (!confirm(`¿Salir de «${title}»? Vas a dejar de verlo hasta que te vuelvan a invitar.`)) return;
+        const ok = await ask({
+          title: `¿Salir de «${title}»?`,
+          body: 'Vas a dejar de verlo hasta que te vuelvan a invitar.',
+          ok: 'Salir del tablero', danger: true,
+        });
+        if (!ok) return;
         await backend.removeMember(id, user.email);
       } else if (act.dataset.act === 'share') {
         openShare({ id, title, role: 'owner' });
@@ -317,8 +489,16 @@
   async function enterBoard(id) {
     if (current && current.id === id) { show(null); return; }
     await leaveBoard();
+    hideSnackbar();
     show('#loading');
     const b = await backend.getBoard(id).catch(err => { app.toast(err.message); return null; });
+    if (b && b.deleted_at) {
+      history.replaceState(null, '', '#/papelera');
+      await showTrash();
+      const title = b.title || 'Sin título';
+      snackbar(`«${title}» está en la papelera.`, [{ label: 'Restaurar', run: () => restore(b.id, title) }]);
+      return;
+    }
     if (!b) {
       app.toast('El tablero no existe o no tenés acceso.');
       history.replaceState(null, '', '#/');

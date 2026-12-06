@@ -606,6 +606,67 @@ dialog form { text-align: right; margin-top: 16px; }
 .new-card span { font-size: 34px; font-weight: 300; line-height: 1; }
 .new-card:hover { background: var(--accent-soft); border-color: var(--accent); box-shadow: none; }
 
+/* ---------- papelera ---------- */
+.title-actions { display: flex; align-items: center; gap: 10px; }
+.trash-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 7px;
+  color: var(--ink);
+  text-decoration: none;
+  height: 36px;
+}
+.trash-link svg, .trash-card .icon-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.trash-link .count { background: var(--accent-mid); color: var(--accent); font-size: 11.5px; font-weight: 700; min-width: 20px; padding: 1px 6px; border-radius: 99px; text-align: center; }
+.back-link { display: inline-block; color: var(--accent); text-decoration: none; margin-bottom: 10px; font-weight: 600; }
+.back-link:hover { text-decoration: underline; }
+.trash-note { color: var(--muted); margin: -6px 0 20px; max-width: 640px; line-height: 1.5; }
+.danger-ghost { color: #C92A2A; }
+.danger-ghost:hover { background: #FFF0F0; }
+.trash-card { cursor: default; }
+.trash-card:hover, .trash-card:focus-within { box-shadow: 0 0 0 1px var(--line), 0 8px 22px rgba(20, 24, 40, .08); transform: none; }
+.trash-card .card-thumb { filter: grayscale(.85); opacity: .7; }
+.trash-card .card-meta { white-space: normal; }
+.trash-card .card-meta.soon { color: #C92A2A; font-weight: 600; }
+.trash-actions { display: flex; align-items: center; gap: 6px; padding: 0 14px 13px; }
+.trash-actions .restore-btn { flex: 1; height: 32px; border: 1px solid var(--accent); color: var(--accent); font-weight: 600; }
+.trash-actions .restore-btn:hover { background: var(--accent-soft); }
+.trash-actions .icon-btn { width: 32px; height: 32px; color: #C92A2A; }
+.trash-actions .icon-btn:hover { background: #FFF0F0; }
+
+.confirm-dialog { width: 440px; max-width: calc(100vw - 32px); }
+.confirm-dialog p { color: #4A4E60; }
+.confirm-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.confirm-foot button { height: 36px; }
+.confirm-foot .ghost { padding: 0 16px; }
+.primary.danger { background: #E03131; }
+.primary.danger:hover { background: #C92A2A; }
+
+.snackbar {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 32px);
+  background: #23263A;
+  color: #fff;
+  padding: 6px 6px 6px 16px;
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(20, 24, 40, .3);
+  z-index: 70;
+  animation: snack-in .18s ease-out;
+}
+@keyframes snack-in { from { opacity: 0; transform: translate(-50%, 12px); } }
+#snackbar-text { padding-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#snackbar-actions { display: flex; gap: 2px; flex: none; }
+.snackbar button { color: #9DB0FF; font-weight: 600; height: 30px; padding: 0 10px; white-space: nowrap; }
+.snackbar button:hover { background: rgba(255, 255, 255, .1); }
+.snackbar .snackbar-close { color: #B8BBCC; font-size: 18px; font-weight: 400; padding: 0 9px; }
+
 /* ---------- compartir ---------- */
 .share-dialog { width: 460px; max-width: calc(100vw - 32px); }
 .share-dialog .muted, .muted { color: var(--muted); font-size: 12.5px; }
