@@ -155,10 +155,15 @@ class SupabaseBackend {
 
   async listBoards() {
     const { data, error } = await this.sb.from('boards')
-      .select('id,title,owner_id,owner_email,updated_at').is('deleted_at', null)
+      .select('id,title,owner_id,owner_email,updated_at,data').is('deleted_at', null)
       .order('updated_at', { ascending: false });
     this._check(error);
-    return data.map(b => ({ ...b, role: this._role(b) }));
+    return data.map(b => ({
+      ...b,
+      item_count: (b.data && Array.isArray(b.data.items)) ? b.data.items.length : 0,
+      data: undefined,
+      role: this._role(b)
+    }));
   }
 
   /* Papelera: solo los tableros propios (los permisos de la base ya esconden los
@@ -432,8 +437,18 @@ class LocalBackend {
     return !b.deleted_at && this._members(b.id).some(m => m.email === this.user.email);
   }
   _meta(b) {
-    const { id, title, owner_id, owner_email, updated_at, deleted_at = null } = b;
-    return { id, title, owner_id, owner_email, updated_at, deleted_at, role: owner_id === this.user.id ? 'owner' : 'editor' };
+    const { id, title, owner_id, owner_email, updated_at, deleted_at = null, data } = b;
+    const items = data && Array.isArray(data.items) ? data.items : (this._get(`board:${id}`, { items: [] }).items || []);
+    return {
+      id,
+      title,
+      owner_id,
+      owner_email,
+      updated_at,
+      deleted_at,
+      item_count: items.length,
+      role: owner_id === this.user.id ? 'owner' : 'editor'
+    };
   }
   _find(id, ownerOnly = false) {
     const b = this._boards().find(x => x.id === id);
