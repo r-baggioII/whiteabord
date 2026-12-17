@@ -714,7 +714,9 @@
 
   function loadBoard(data, restoreView) {
     finishEditing();
-    S.title = data.title || 'Sin título';
+    let title = data.title || 'Sin título';
+    if (title.length > 80) title = title.slice(0, 80);
+    S.title = title;
     $('#title').value = S.title;
     document.title = `${S.title} — WhiteBoard`;
     S.assets = { ...(data.assets || {}) };
@@ -2064,7 +2066,12 @@
   }));
 
   $('#title').addEventListener('input', e => {
-    S.title = e.target.value.trim() || 'Sin título';
+    let val = e.target.value;
+    if (val.length > 80) {
+      val = val.slice(0, 80);
+      e.target.value = val;
+    }
+    S.title = val.trim() || 'Sin título';
     document.title = `${S.title} — WhiteBoard`;
     scheduleAutosave();
     syncLocal();

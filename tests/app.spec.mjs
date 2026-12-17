@@ -95,3 +95,25 @@ test('la papelera avisa cuánto falta para eliminar cada tablero', async ({ page
   await expect(page.locator('#trash-grid .board-card', { hasText: 'Casi vencido' }).locator('.card-meta'))
     .toHaveText('Se elimina en menos de un día');
 });
+
+test('el nombre del tablero no puede tener más de 80 caracteres y se corta al abrir si es más largo', async ({ page }) => {
+  await signUp(page);
+  await newBoard(page);
+  const longText = 'a'.repeat(300);
+  await page.locator('#title').fill(longText);
+  const val = await page.locator('#title').inputValue();
+  expect(val.length).toBe(80);
+
+  // AC2: given un tablero guardado con un nombre de más de 80 caracteres, when lo abro, then el nombre se muestra cortado a 80 caracteres
+  await page.evaluate(async (longTitle) => {
+    const b = new LocalBackend();
+    await b.init();
+    await b.createBoard(longTitle, { items: [] });
+  }, longText);
+  await page.locator('#home-btn').click();
+  await expect(page.locator('.board-card[data-id] .card-title')).toHaveCount(2);
+  await page.locator('.board-card[data-id]').first().click();
+  const openedVal = await page.locator('#title').inputValue();
+  expect(openedVal.length).toBe(80);
+});
+
