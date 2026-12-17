@@ -5,3 +5,5 @@ __pycache__/
 .vercel/
 node_modules/
 .wrangler/
+test-results/
+playwright-report/
