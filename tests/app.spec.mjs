@@ -74,3 +74,24 @@ test('eliminar un tablero lo manda a la papelera y se puede restaurar', async ({
   await page.evaluate(() => { location.hash = '#/'; });
   await expect(page.locator('#board-grid .board-card[data-id]')).toHaveCount(1);
 });
+
+test('la papelera avisa cuánto falta para eliminar cada tablero', async ({ page }) => {
+  await signUp(page);
+  await page.evaluate(async () => {
+    const b = new LocalBackend();
+    await b.init();
+    for (const [title, days] of [['Reciente', 0], ['Casi vencido', 29.5]]) {
+      const board = await b.createBoard(title, { items: [] });
+      await b.trashBoard(board.id);
+      const boards = JSON.parse(localStorage.getItem('wb:boards'));
+      boards.find(x => x.id === board.id).deleted_at = new Date(Date.now() - days * DAY_MS).toISOString();
+      localStorage.setItem('wb:boards', JSON.stringify(boards));
+    }
+  });
+  await page.locator('#trash-link').click();
+  await expect(page.locator('#trash-grid .board-card')).toHaveCount(2);
+  await expect(page.locator('#trash-grid .board-card', { hasText: 'Reciente' }).locator('.card-meta'))
+    .toHaveText('Se elimina en 30 días');
+  await expect(page.locator('#trash-grid .board-card', { hasText: 'Casi vencido' }).locator('.card-meta'))
+    .toHaveText('Se elimina en menos de un día');
+});

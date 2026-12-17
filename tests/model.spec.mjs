@@ -116,3 +116,11 @@ test('una flecha entre dos figuras se serializa con sus extremos en los bordes',
   expect(r.dst_pt[0]).toBeCloseTo(300, 0);
   expect(r.src_pt[1]).toBeCloseTo(50, 0);
 });
+
+test('fromDict conserva el estilo de las flechas', async ({ page }) => {
+  const r = await page.evaluate(() => ['end', 'both', 'none'].map(arrow => {
+    const c = fromDict({ type: 'connector', arrow, line: 'elbow', dash: true, src_pt: [0, 0], dst_pt: [100, 0] });
+    return [c.arrow, c.line, c.dash];
+  }));
+  expect(r).toEqual([['end', 'elbow', true], ['both', 'elbow', true], ['none', 'elbow', true]]);
+});

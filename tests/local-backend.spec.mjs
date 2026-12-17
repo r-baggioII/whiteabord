@@ -101,3 +101,32 @@ test('un tablero en la papelera deja de verse para las personas invitadas', asyn
   });
   expect(seen).toEqual([0, null]);
 });
+
+test('un tablero sigue en la papelera hasta que pasan los 30 días', async ({ page }) => {
+  const trash = await run(page, async () => {
+    const b = new LocalBackend();
+    await b.signUp({ email: 'ana@example.com', password: 'secreto1' });
+    const board = await b.createBoard('Plan', { items: [] });
+    await b.trashBoard(board.id);
+    const boards = JSON.parse(localStorage.getItem('wb:boards'));
+    boards[0].deleted_at = new Date(Date.now() - 29 * DAY_MS).toISOString();
+    localStorage.setItem('wb:boards', JSON.stringify(boards));
+    return (await b.listTrash()).map(t => t.title);
+  });
+  expect(trash).toEqual(['Plan']);
+});
+
+test('la lista muestra primero los tableros modificados hace menos', async ({ page }) => {
+  const titles = await run(page, async () => {
+    const b = new LocalBackend();
+    await b.signUp({ email: 'ana@example.com', password: 'secreto1' });
+    const viejo = await b.createBoard('Viejo', { items: [] });
+    await b.createBoard('Medio', { items: [] });
+    await new Promise(r => setTimeout(r, 5));
+    await b.createBoard('Nuevo', { items: [] });
+    await new Promise(r => setTimeout(r, 5));
+    await b.saveBoard(viejo.id, { title: 'Editado' });
+    return (await b.listBoards()).map(x => x.title);
+  });
+  expect(titles).toEqual(['Editado', 'Nuevo', 'Medio']);
+});
