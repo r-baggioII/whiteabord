@@ -16,6 +16,25 @@ Pizarra infinita inspirada en Miro. Hay dos versiones con las mismas funciones y
 - **Compartir**: dentro de un tablero, tocá *Compartir* y escribí el email de la otra persona. Puede ser alguien que todavía no tiene cuenta: va a ver el tablero cuando se registre con ese email. Todas las personas con acceso pueden editar a la vez. Se ven los cursores y las caras de quién está conectado, y cada cambio aparece en vivo para los demás. *Deshacer* deshace solo tus cambios.
 - *Menú → Descargar copia* guarda un `.wboard`. *Menú → Reemplazar con un archivo* carga un `.wboard` en el tablero abierto (también los de la versión de escritorio).
 
+### Tests
+
+Los tests usan [Playwright](https://playwright.dev): abren la página real en modo local, sin Supabase, y prueban desde las funciones del modelo hasta los flujos completos (registrarse, dibujar, guardar, papelera).
+
+```bash
+npm install
+npx playwright install chromium   # la primera vez
+npm test
+```
+
+Sin instalar nada, con Docker:
+
+```bash
+docker run --rm --ipc=host -v "$PWD:/app" -w /app mcr.microsoft.com/playwright:v1.66.0-noble \
+  sh -c 'npm ci && npx playwright test'
+```
+
+Con `WB_BASE_URL=https://…` los tests corren contra esa dirección en lugar de levantar un servidor local.
+
 ### Modo local y modo Supabase
 
 - **Sin configurar nada** la app funciona en **modo local**: las cuentas y los tableros quedan guardados solo en ese navegador. La colaboración funciona entre pestañas del mismo navegador. Sirve para probar, no para usar con otras personas.
@@ -72,6 +91,7 @@ Para probarlo en tu computadora: `cd realtime && npx wrangler dev` levanta el se
 | `supabase/schema.sql` | Tablas, permisos y tiempo real para Supabase |
 | `vercel.json`, `scripts/build-config.mjs` | Configuración del deploy en Vercel |
 | `realtime/` | Canal en vivo en Cloudflare (opcional): Worker + Durable Object |
+| `tests/`, `playwright.config.mjs` | Tests de la versión web |
 
 ## Versión de escritorio
 
