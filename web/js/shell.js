@@ -457,9 +457,11 @@
     const title = card.querySelector('.card-title').textContent;
     try {
       if (act.dataset.act === 'rename') {
-        const t = prompt('Nombre del tablero', title);
+        let t = prompt('Nombre del tablero', title);
         if (t == null || !t.trim()) return;
-        await backend.saveBoard(id, { title: t.trim() });
+        t = t.trim();
+        if (t.length > 80) t = t.slice(0, 80);
+        await backend.saveBoard(id, { title: t });
       } else if (act.dataset.act === 'delete') {
         await moveToTrash(id, title);
         return;
