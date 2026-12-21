@@ -275,27 +275,42 @@
     $('#trash-main').classList.toggle('hidden', view !== 'trash');
   }
 
+  let homeBoards = [];
+
   async function showHome() {
     homeChrome('boards');
     document.title = 'Mis tableros — WhiteBoard';
+    $('#board-search').value = '';
     $('#board-grid').innerHTML = '<div class="grid-empty">Cargando…</div>';
     $('#shared-grid').innerHTML = '';
-    let boards;
     try {
-      boards = await backend.listBoards();
-      if (!boards.length && await importLegacyBoard()) boards = await backend.listBoards();
+      homeBoards = await backend.listBoards();
+      if (!homeBoards.length && await importLegacyBoard()) homeBoards = await backend.listBoards();
     } catch (err) {
+      homeBoards = [];
       $('#board-grid').innerHTML = `<div class="grid-empty">No se pudieron cargar los tableros: ${esc(err.message)}</div>`;
       return;
     }
-    const mine = boards.filter(b => b.role === 'owner');
-    const shared = boards.filter(b => b.role !== 'owner');
+    renderHome();
+    updateTrashCount();
+  }
+
+  // Filtra la lista por el nombre mientras se escribe; sin coincidencias, avisa.
+  function renderHome() {
+    const q = $('#board-search').value.trim().toLowerCase();
+    const match = b => !q || (b.title || '').toLowerCase().includes(q);
+    const mine = homeBoards.filter(b => b.role === 'owner' && match(b));
+    const shared = homeBoards.filter(b => b.role !== 'owner' && match(b));
     $('#board-grid').innerHTML = `<button class="board-card new-card" id="new-card"><span>+</span>Nuevo tablero</button>`
       + mine.map(cardHtml).join('');
     $('#shared-section').classList.toggle('hidden', !shared.length);
     $('#shared-grid').innerHTML = shared.map(cardHtml).join('');
-    updateTrashCount();
+    if (q && !mine.length && !shared.length) {
+      $('#board-grid').insertAdjacentHTML('beforeend', '<div class="grid-empty">Ningún tablero coincide con la búsqueda.</div>');
+    }
   }
+
+  $('#board-search').addEventListener('input', renderHome);
 
   async function updateTrashCount() {
     const n = await backend.listTrash().then(list => list.length, () => 0);
