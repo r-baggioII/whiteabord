@@ -267,6 +267,16 @@
   $('#snackbar').addEventListener('mouseleave', armSnackbar);
 
   /* ------------------------------------------------------------------ mis tableros */
+  /* Orden de la lista: «Último modificado» (el más nuevo primero) o «Nombre».
+   * La opción que elige el cliente se recuerda en este navegador. */
+  const SORTS = {
+    updated: (a, b) => b.updated_at.localeCompare(a.updated_at),
+    title: (a, b) => (a.title || '').localeCompare(b.title || ''),
+  };
+  const DEFAULT_SORT = 'updated';
+  const savedSort = () => localStorage.getItem('wb:boards-sort');
+  const currentSort = () => (SORTS[savedSort()] ? savedSort() : DEFAULT_SORT);
+
   function homeChrome(view) {
     show('#home-screen');
     $('#home-user').innerHTML = `${avatar(user)}<span><b>${esc(user.name)}</b><small>${esc(user.email)}</small></span>`;
@@ -288,14 +298,22 @@
       $('#board-grid').innerHTML = `<div class="grid-empty">No se pudieron cargar los tableros: ${esc(err.message)}</div>`;
       return;
     }
-    const mine = boards.filter(b => b.role === 'owner');
-    const shared = boards.filter(b => b.role !== 'owner');
+    const sort = currentSort();
+    $('#boards-sort').value = sort;
+    const by = SORTS[sort];
+    const mine = boards.filter(b => b.role === 'owner').sort(by);
+    const shared = boards.filter(b => b.role !== 'owner').sort(by);
     $('#board-grid').innerHTML = `<button class="board-card new-card" id="new-card"><span>+</span>Nuevo tablero</button>`
       + mine.map(cardHtml).join('');
     $('#shared-section').classList.toggle('hidden', !shared.length);
     $('#shared-grid').innerHTML = shared.map(cardHtml).join('');
     updateTrashCount();
   }
+
+  $('#boards-sort').addEventListener('change', e => {
+    localStorage.setItem('wb:boards-sort', e.target.value);
+    showHome();
+  });
 
   async function updateTrashCount() {
     const n = await backend.listTrash().then(list => list.length, () => 0);
